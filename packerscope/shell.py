@@ -106,12 +106,20 @@ class InteractiveShell:
         menu.add_row("[4]", "Settings")
         menu.add_row("[5]", "Session history")
         menu.add_row("[Q]", "Quit")
-        console.print(Panel(menu, title="[bold cyan]PackerScope[/bold cyan]",
-                            subtitle=f"[dim]v{__version__}[/dim]",
-                            border_style="cyan", padding=(1, 3)))
+        console.print(
+            Panel(
+                menu,
+                title="[bold cyan]PackerScope[/bold cyan]",
+                subtitle=f"[dim]v{__version__}[/dim]",
+                border_style="cyan",
+                padding=(1, 3),
+            )
+        )
         valid = {"1", "2", "3", "4", "5", "q", "Q"}
         while True:
-            choice = Prompt.ask("\n[bold cyan]Choose an option[/bold cyan]", console=console).strip()
+            choice = Prompt.ask(
+                "\n[bold cyan]Choose an option[/bold cyan]", console=console
+            ).strip()
             if choice in valid:
                 console.print()
                 return choice
@@ -119,12 +127,16 @@ class InteractiveShell:
 
     def _wizard_scan(self):
         console.print(Rule("[bold cyan]Scan Wizard[/bold cyan]"))
-        target_str = Prompt.ask("[cyan]File or directory path[/cyan]", console=console).strip().strip('"')
+        target_str = (
+            Prompt.ask("[cyan]File or directory path[/cyan]", console=console).strip().strip('"')
+        )
         target = Path(target_str)
         if not target.exists():
             console.print(f"  [red]Path not found: {target}[/red]\n")
             return
-        do_unpack = Confirm.ask("[cyan]Attempt unpacking if packed?[/cyan]", default=False, console=console)
+        do_unpack = Confirm.ask(
+            "[cyan]Attempt unpacking if packed?[/cyan]", default=False, console=console
+        )
         output_dir = self._ask_output_dir()
         fmt_list = self._ask_formats()
         cfg = self._config.model_copy(deep=True)
@@ -133,8 +145,13 @@ class InteractiveShell:
             cfg.output_dir = output_dir
         if fmt_list:
             from packerscope.core.enums import ReportFormat
-            fmt_map = {"json": ReportFormat.JSON, "csv": ReportFormat.CSV,
-                       "md": ReportFormat.MARKDOWN, "html": ReportFormat.HTML}
+
+            fmt_map = {
+                "json": ReportFormat.JSON,
+                "csv": ReportFormat.CSV,
+                "md": ReportFormat.MARKDOWN,
+                "html": ReportFormat.HTML,
+            }
             cfg.report_formats = [fmt_map[f] for f in fmt_list if f in fmt_map]
         orch = Orchestrator(cfg)
         console.print()
@@ -151,13 +168,18 @@ class InteractiveShell:
         if not directory.is_dir():
             console.print(f"  [red]Not a valid directory: {directory}[/red]\n")
             return
-        workers = IntPrompt.ask("[cyan]Number of worker threads (1-16)[/cyan]",
-                                default=min(self._config.max_workers, 16), console=console)
+        workers = IntPrompt.ask(
+            "[cyan]Number of worker threads (1-16)[/cyan]",
+            default=min(self._config.max_workers, 16),
+            console=console,
+        )
         if workers > 16:
             console.print(f"  [yellow]Clamping {workers} workers to safe maximum of 16[/yellow]")
             workers = 16
         workers = max(1, workers)
-        do_unpack = Confirm.ask("[cyan]Attempt unpacking if packed?[/cyan]", default=False, console=console)
+        do_unpack = Confirm.ask(
+            "[cyan]Attempt unpacking if packed?[/cyan]", default=False, console=console
+        )
         output_dir = self._ask_output_dir()
         fmt_list = self._ask_formats()
         cfg = self._config.model_copy(deep=True)
@@ -167,10 +189,16 @@ class InteractiveShell:
             cfg.output_dir = output_dir
         if fmt_list:
             from packerscope.core.enums import ReportFormat
-            fmt_map = {"json": ReportFormat.JSON, "csv": ReportFormat.CSV,
-                       "md": ReportFormat.MARKDOWN, "html": ReportFormat.HTML}
+
+            fmt_map = {
+                "json": ReportFormat.JSON,
+                "csv": ReportFormat.CSV,
+                "md": ReportFormat.MARKDOWN,
+                "html": ReportFormat.HTML,
+            }
             cfg.report_formats = [fmt_map[f] for f in fmt_list if f in fmt_map]
         from packerscope.utils.logger import setup_logging
+
         setup_logging(level="WARNING")
         extensions = {".exe", ".dll", ".sys", ".drv", ".ocx", ".scr"}
         pe_files = sorted(f for ext in extensions for f in directory.rglob(f"*{ext}"))
@@ -194,15 +222,18 @@ class InteractiveShell:
             return
         from packerscope.context import PEContext
         from packerscope.utils.entropy import calculate_entropy
+
         with PEContext(file_path) as pctx:
             pctx.initialize()
-            console.print(Panel(f"[bold cyan]{file_path.name}[/bold cyan]", subtitle=str(file_path)))
+            console.print(
+                Panel(f"[bold cyan]{file_path.name}[/bold cyan]", subtitle=str(file_path))
+            )
             if pctx.metadata:
                 m = pctx.metadata
                 t = Table(title="File Metadata")
                 t.add_column("Property", style="cyan")
                 t.add_column("Value")
-                t.add_row("Size", f"{m.file_size:,} bytes  ({m.file_size/1024/1024:.2f} MB)")
+                t.add_row("Size", f"{m.file_size:,} bytes  ({m.file_size / 1024 / 1024:.2f} MB)")
                 t.add_row("MD5", m.md5)
                 t.add_row("SHA256", m.sha256)
                 t.add_row("Imphash", m.imphash or "N/A")
@@ -226,8 +257,13 @@ class InteractiveShell:
                         fp.append("R")
                     if chars & 0x80000000:
                         fp.append("W")
-                    sec_table.add_row(sec.name, f"{sec.virtual_size:,}",
-                                      f"{sec.raw_size:,}", f"{ent:.4f}", "/".join(fp) or "-")
+                    sec_table.add_row(
+                        sec.name,
+                        f"{sec.virtual_size:,}",
+                        f"{sec.raw_size:,}",
+                        f"{ent:.4f}",
+                        "/".join(fp) or "-",
+                    )
                 console.print(sec_table)
         console.print()
         self._ask_continue()
@@ -239,31 +275,41 @@ class InteractiveShell:
             cfg_table.add_column("#", style="yellow", justify="right")
             cfg_table.add_column("Setting", style="cyan")
             cfg_table.add_column("Value", style="white")
-            cfg_table.add_row("1", "Max file size",
-                              f"{self._config.max_file_size/1024/1024:.0f} MB")
+            cfg_table.add_row(
+                "1", "Max file size", f"{self._config.max_file_size / 1024 / 1024:.0f} MB"
+            )
             cfg_table.add_row("2", "Max workers", str(self._config.max_workers))
             cfg_table.add_row("3", "Output directory", str(self._config.output_dir))
-            cfg_table.add_row("4", "Enable unpacking",
-                              "Yes" if self._config.enable_unpack else "No")
+            cfg_table.add_row(
+                "4", "Enable unpacking", "Yes" if self._config.enable_unpack else "No"
+            )
             cfg_table.add_row("B", "Back to main menu", "")
             console.print(cfg_table)
-            choice = Prompt.ask("[cyan]Select setting to change[/cyan]",
-                                console=console).strip().lower()
+            choice = (
+                Prompt.ask("[cyan]Select setting to change[/cyan]", console=console).strip().lower()
+            )
             if choice == "b":
                 break
             elif choice == "1":
-                mb = IntPrompt.ask("[cyan]Max file size (MB)[/cyan]",
-                                   default=int(self._config.max_file_size/1024/1024), console=console)
+                mb = IntPrompt.ask(
+                    "[cyan]Max file size (MB)[/cyan]",
+                    default=int(self._config.max_file_size / 1024 / 1024),
+                    console=console,
+                )
                 self._config.max_file_size = mb * 1024 * 1024
                 console.print(f"  [green]Set to {mb} MB[/green]\n")
             elif choice == "2":
-                w = IntPrompt.ask("[cyan]Max workers[/cyan]",
-                                  default=self._config.max_workers, console=console)
+                w = IntPrompt.ask(
+                    "[cyan]Max workers[/cyan]", default=self._config.max_workers, console=console
+                )
                 self._config.max_workers = max(1, w)
                 console.print(f"  [green]Set to {w} workers[/green]\n")
             elif choice == "3":
-                d = Prompt.ask("[cyan]Output directory[/cyan]",
-                               default=str(self._config.output_dir), console=console)
+                d = Prompt.ask(
+                    "[cyan]Output directory[/cyan]",
+                    default=str(self._config.output_dir),
+                    console=console,
+                )
                 self._config.output_dir = Path(d)
                 console.print(f"  [green]Set to {d}[/green]\n")
             elif choice == "4":
@@ -279,7 +325,11 @@ class InteractiveShell:
         t.add_column("Metric", style="cyan")
         t.add_column("Count", justify="right", style="bold white")
         t.add_row("Files scanned", str(self._stats.files_scanned))
-        pk = f"[red]{self._stats.files_packed}[/red]" if self._stats.files_packed else "[green]0[/green]"
+        pk = (
+            f"[red]{self._stats.files_packed}[/red]"
+            if self._stats.files_packed
+            else "[green]0[/green]"
+        )
         t.add_row("Files packed", pk)
         t.add_row("Files skipped", str(self._stats.files_skipped))
         if self._stats.packers_found:
@@ -291,6 +341,7 @@ class InteractiveShell:
 
     def _run_single(self, orch, file_path):
         from packerscope.utils.logger import setup_logging
+
         setup_logging(level="WARNING")
         try:
             with console.status(f"[cyan]Analyzing {file_path.name}...[/cyan]"):
@@ -303,6 +354,7 @@ class InteractiveShell:
 
     def _run_directory(self, orch, dir_path):
         from packerscope.utils.logger import setup_logging
+
         setup_logging(level="WARNING")
         extensions = {".exe", ".dll", ".sys", ".drv", ".ocx", ".scr"}
         pe_files = sorted(f for ext in extensions for f in dir_path.rglob(f"*{ext}"))
@@ -325,10 +377,14 @@ class InteractiveShell:
         v = report.verdict
         color = "red" if v.is_packed else "green"
         status = "PACKED" if v.is_packed else "NOT PACKED"
-        console.print(Panel(Text.from_markup(f"[bold {color}]{status}[/bold {color}]"),
-                            title=f"[bold]{report.file_name}[/bold]",
-                            subtitle=f"Confidence: {v.confidence:.1%} ({v.confidence_level.value})",
-                            border_style=color))
+        console.print(
+            Panel(
+                Text.from_markup(f"[bold {color}]{status}[/bold {color}]"),
+                title=f"[bold]{report.file_name}[/bold]",
+                subtitle=f"Confidence: {v.confidence:.1%} ({v.confidence_level.value})",
+                border_style=color,
+            )
+        )
         if v.is_packed:
             console.print(f"  Packer : [yellow bold]{v.packer.value}[/yellow bold]")
         if v.reasons:
@@ -345,8 +401,10 @@ class InteractiveShell:
         v = report.verdict
         status = "[red]PACKED[/red]" if v.is_packed else "[green]CLEAN[/green]"
         packer = f" [{v.packer.value}]" if v.is_packed else ""
-        console.print(f"  {report.file_name:40s} {status}{packer} "
-                      f"({v.confidence:.0%}) {report.analysis_duration_seconds:.2f}s")
+        console.print(
+            f"  {report.file_name:40s} {status}{packer} "
+            f"({v.confidence:.0%}) {report.analysis_duration_seconds:.2f}s"
+        )
 
     def _print_batch_table(self, reports, total):
         table = Table(title="Batch Analysis Results", show_lines=True)
@@ -357,8 +415,13 @@ class InteractiveShell:
         table.add_column("Duration")
         for r in reports:
             packed_str = "[red]YES[/red]" if r.verdict.is_packed else "[green]NO[/green]"
-            table.add_row(r.file_name, packed_str, r.verdict.packer.value,
-                          f"{r.verdict.confidence:.1%}", f"{r.analysis_duration_seconds:.2f}s")
+            table.add_row(
+                r.file_name,
+                packed_str,
+                r.verdict.packer.value,
+                f"{r.verdict.confidence:.1%}",
+                f"{r.analysis_duration_seconds:.2f}s",
+            )
         console.print(table)
         packed_count = sum(1 for r in reports if r.verdict.is_packed)
         summary = f"\n[bold]Summary:[/bold] {packed_count}/{len(reports)} files packed"
@@ -379,8 +442,9 @@ class InteractiveShell:
                     self._stats.packers_found.append(packer)
 
     def _ask_output_dir(self):
-        use_custom = Confirm.ask("[cyan]Save reports to custom directory?[/cyan]",
-                                 default=False, console=console)
+        use_custom = Confirm.ask(
+            "[cyan]Save reports to custom directory?[/cyan]", default=False, console=console
+        )
         if use_custom:
             d = Prompt.ask("[cyan]Output directory[/cyan]", console=console).strip().strip('"')
             return Path(d)
@@ -388,8 +452,9 @@ class InteractiveShell:
 
     def _ask_formats(self):
         console.print("\n  [dim]Formats: [1] json  [2] csv  [3] md  [4] html[/dim]")
-        raw = Prompt.ask("[cyan]Formats (e.g. 1,2 — default: json)[/cyan]",
-                         default="1", console=console)
+        raw = Prompt.ask(
+            "[cyan]Formats (e.g. 1,2 — default: json)[/cyan]", default="1", console=console
+        )
         result = []
         for part in raw.split(","):
             part = part.strip()
@@ -400,18 +465,21 @@ class InteractiveShell:
         return result or ["json"]
 
     def _ask_continue(self):
-        Prompt.ask("[dim]Press Enter to return to main menu[/dim]",
-                   default="", console=console)
+        Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="", console=console)
         console.print()
 
     def _goodbye(self):
         console.print()
-        console.print(Panel(
-            Align.center(Text.from_markup(
-                f"[bold cyan]Thanks for using PackerScope![/bold cyan]\n"
-                f"[dim]Scanned {self._stats.files_scanned} file(s). "
-                f"{self._stats.files_packed} packed detected.[/dim]"
-            )),
-            border_style="cyan",
-        ))
+        console.print(
+            Panel(
+                Align.center(
+                    Text.from_markup(
+                        f"[bold cyan]Thanks for using PackerScope![/bold cyan]\n"
+                        f"[dim]Scanned {self._stats.files_scanned} file(s). "
+                        f"{self._stats.files_packed} packed detected.[/dim]"
+                    )
+                ),
+                border_style="cyan",
+            )
+        )
         console.print()

@@ -139,9 +139,11 @@ def batch_scan(
         p = Path(targets)
         if p.is_dir():
             from packerscope.constants import SUPPORTED_EXTENSIONS
+
             pattern = "**/*" if recursive else "*"
             file_paths = [
-                f for f in p.glob(pattern)
+                f
+                for f in p.glob(pattern)
                 if f.is_file() and f.suffix.lower() in SUPPORTED_EXTENSIONS
             ]
         elif p.is_file():
@@ -149,8 +151,10 @@ def batch_scan(
         else:
             parent = p.parent if p.parent.exists() else Path(".")
             from packerscope.constants import SUPPORTED_EXTENSIONS
+
             file_paths = [
-                f for f in parent.glob(p.name)
+                f
+                for f in parent.glob(p.name)
                 if f.is_file() and f.suffix.lower() in SUPPORTED_EXTENSIONS
             ]
     else:

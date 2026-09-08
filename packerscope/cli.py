@@ -49,8 +49,8 @@ def main(
     # Launch interactive shell when called with no subcommand
     if ctx.invoked_subcommand is None:
         from packerscope.shell import InteractiveShell
-        InteractiveShell(config=ctx.obj["config"]).run()
 
+        InteractiveShell(config=ctx.obj["config"]).run()
 
 
 @main.command()
@@ -171,7 +171,9 @@ def batch(
     summary_text = f"\n[bold]Summary:[/bold] {packed_count}/{len(reports)} files detected as packed"
     if len(reports) < len(pe_files):
         skipped = len(pe_files) - len(reports)
-        summary_text += f" [yellow]({skipped} file(s) skipped due to errors or size limits)[/yellow]"
+        summary_text += (
+            f" [yellow]({skipped} file(s) skipped due to errors or size limits)[/yellow]"
+        )
     console.print(summary_text)
 
 
@@ -247,7 +249,9 @@ def _analyze_directory(orch: Orchestrator, dir_path: Path, config: Config) -> No
 
     if len(reports) < len(pe_files):
         skipped = len(pe_files) - len(reports)
-        console.print(f"  [yellow]({skipped} file(s) skipped due to errors or size limits)[/yellow]")
+        console.print(
+            f"  [yellow]({skipped} file(s) skipped due to errors or size limits)[/yellow]"
+        )
 
 
 def _find_pe_files(directory: Path) -> list[Path]:

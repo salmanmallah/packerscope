@@ -52,7 +52,7 @@ SUSPICIOUS_APIS: Final[list[str]] = [
     # Memory manipulation (used by unpackers to decompress into allocated memory)
     "VirtualAlloc",
     "VirtualAllocEx",
-    "VirtualProtectEx",   # Cross-process variant is much more suspicious
+    "VirtualProtectEx",  # Cross-process variant is much more suspicious
     # Thread / process injection (almost never legitimate in standalone EXEs)
     "CreateRemoteThread",
     "WriteProcessMemory",

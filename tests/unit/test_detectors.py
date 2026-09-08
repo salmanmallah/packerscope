@@ -389,10 +389,20 @@ class TestIATDetectorCleanBinaryGuard:
             whole_file_entropy=3.2,
             whole_file_class=EntropyClass.LOW,
             section_entropies=[
-                SectionEntropy(name=".text", entropy=3.5,
-                               entropy_class=EntropyClass.LOW, offset=0x400, size=4096),
-                SectionEntropy(name=".data", entropy=2.0,
-                               entropy_class=EntropyClass.LOW, offset=0x1400, size=512),
+                SectionEntropy(
+                    name=".text",
+                    entropy=3.5,
+                    entropy_class=EntropyClass.LOW,
+                    offset=0x400,
+                    size=4096,
+                ),
+                SectionEntropy(
+                    name=".data",
+                    entropy=2.0,
+                    entropy_class=EntropyClass.LOW,
+                    offset=0x1400,
+                    size=512,
+                ),
             ],
             max_section_entropy=3.5,
             min_section_entropy=2.0,
@@ -400,8 +410,7 @@ class TestIATDetectorCleanBinaryGuard:
         )
         # Simulate a small but legitimate import set
         fns = [f"Func{i}" for i in range(total_imports)]
-        ctx.pe._imports = [MockImport("kernel32.dll", fns[:5]),
-                           MockImport("user32.dll", fns[5:])]
+        ctx.pe._imports = [MockImport("kernel32.dll", fns[:5]), MockImport("user32.dll", fns[5:])]
         return ctx
 
     def test_small_clean_program_not_packed(self):
@@ -429,12 +438,18 @@ class TestIATDetectorCleanBinaryGuard:
         ctx = self._make_clean_ctx(total_imports=5)
         from packerscope.core.enums import EntropyClass
         from packerscope.core.models import EntropyResult, SectionEntropy
+
         ctx.entropy = EntropyResult(
             whole_file_entropy=7.8,
             whole_file_class=EntropyClass.VERY_HIGH,
             section_entropies=[
-                SectionEntropy(name=".text", entropy=7.8,
-                               entropy_class=EntropyClass.VERY_HIGH, offset=0x400, size=4096),
+                SectionEntropy(
+                    name=".text",
+                    entropy=7.8,
+                    entropy_class=EntropyClass.VERY_HIGH,
+                    offset=0x400,
+                    size=4096,
+                ),
             ],
             max_section_entropy=7.8,
             min_section_entropy=7.8,
@@ -482,6 +497,7 @@ class TestHeuristicGuards:
         """Missing debug info should not add to score when score is still low."""
         ctx = self._make_minimal_ctx()
         from unittest.mock import MagicMock
+
         struct = MagicMock()
         struct.has_debug_info = False
         struct.has_relocations = True
@@ -502,12 +518,13 @@ class TestHeuristicGuards:
         """Timestamp=0 with many imports (>15) should NOT trigger penalty."""
         ctx = self._make_minimal_ctx()
         from unittest.mock import MagicMock
+
         struct = MagicMock()
         struct.has_debug_info = True
         struct.has_relocations = True
         struct.is_dll = False
         struct.has_overlay = False
-        struct.compile_timestamp_valid = False   # timestamp anomaly
+        struct.compile_timestamp_valid = False  # timestamp anomaly
         struct.compile_timestamp = "1970-01-01"
         struct.section_alignment = 0x1000
         struct.file_alignment = 0x200

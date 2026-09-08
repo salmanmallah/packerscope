@@ -493,9 +493,7 @@ class HeuristicDetector(BaseDetector):
 
         if not ctx.structure.compile_timestamp_valid:
             # Correlated guard: timestamp alone is not sufficient signal
-            small_imports = (
-                ctx.imports is not None and ctx.imports.total_imports < 15
-            )
+            small_imports = ctx.imports is not None and ctx.imports.total_imports < 15
             if small_imports:
                 weight = self._weights.get("suspicious_timestamp", 3)
                 score += weight

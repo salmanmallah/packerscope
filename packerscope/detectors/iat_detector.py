@@ -37,9 +37,22 @@ _NORMAL_IMPORT_RANGE = (30, 300)  # typical range for normal PE imports
 
 # Standard section names common in clean, legitimately compiled binaries
 _CLEAN_SECTION_NAMES = {
-    ".text", ".data", ".rdata", ".bss", ".idata", ".edata",
-    ".rsrc", ".reloc", ".pdata", ".xdata", ".tls", ".debug",
-    "CODE", "DATA", ".CRT", ".sxdata",
+    ".text",
+    ".data",
+    ".rdata",
+    ".bss",
+    ".idata",
+    ".edata",
+    ".rsrc",
+    ".reloc",
+    ".pdata",
+    ".xdata",
+    ".tls",
+    ".debug",
+    "CODE",
+    "DATA",
+    ".CRT",
+    ".sxdata",
 }
 
 
@@ -109,9 +122,7 @@ class IATDetector(BaseDetector):
         # NOTE: Zero imports is always suspicious — guard never applies there.
         is_clean_binary = False
         if ctx.sections and not suspicious_found and not has_dynamic_loading and total_imports > 0:
-            section_names_stripped = {
-                s.name.strip().rstrip("\x00").lower() for s in ctx.sections
-            }
+            section_names_stripped = {s.name.strip().rstrip("\x00").lower() for s in ctx.sections}
             all_standard = section_names_stripped.issubset(
                 {n.lower() for n in _CLEAN_SECTION_NAMES}
             )
@@ -119,8 +130,10 @@ class IATDetector(BaseDetector):
             entropy_is_normal = True
             if ctx.entropy is not None:
                 from packerscope.core.enums import EntropyClass
+
                 entropy_is_normal = ctx.entropy.whole_file_class not in (
-                    EntropyClass.HIGH, EntropyClass.VERY_HIGH
+                    EntropyClass.HIGH,
+                    EntropyClass.VERY_HIGH,
                 )
             if all_standard and entropy_is_normal:
                 is_clean_binary = True
