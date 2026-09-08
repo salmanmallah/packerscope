@@ -455,9 +455,8 @@ class TestHeuristicGuards:
         """Minimal context with no strong packer signals."""
         ctx = make_ctx()
         from packerscope.core.enums import EntropyClass
-        from packerscope.core.models import (
-            EntropyResult, ImportAnalysis, SectionEntropy
-        )
+        from packerscope.core.models import EntropyResult, ImportAnalysis, SectionEntropy
+
         ctx.sections = []
         ctx.entropy = EntropyResult(
             whole_file_entropy=3.0,

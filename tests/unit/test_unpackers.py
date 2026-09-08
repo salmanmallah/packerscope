@@ -117,11 +117,13 @@ class TestUnpackers:
     def test_generic_static_unpacker_safe_decompression(self, tmp_path: Path):
         """Verify _decompressors return capped results safely."""
         import zlib
+
         from packerscope.unpackers.generic_unpacker import GenericStaticUnpacker
+
         compressed = zlib.compress(b"MZ" + b"A" * 1000)
         unpacker = GenericStaticUnpacker()
         decompressors = list(unpacker._decompressors())
         assert len(decompressors) >= 1
-        name, fn = decompressors[0]
+        _name, fn = decompressors[0]
         res = fn(compressed)
         assert res.startswith(b"MZ")

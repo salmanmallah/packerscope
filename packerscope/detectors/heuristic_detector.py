@@ -400,13 +400,11 @@ class HeuristicDetector(BaseDetector):
         if ctx.structure is None:
             return score, reasons
 
-        if ctx.structure.has_overlay and ctx.structure.overlay_size > 100 * 1024:
-            # Correlated guard: only meaningful when other signals are present
-            if score > 5:
-                weight = self._weights.get("large_overlay", 5)
-                score += weight
-                size_kb = ctx.structure.overlay_size / 1024
-                reasons.append(f"Large overlay data: {size_kb:.1f} KB")
+        if ctx.structure.has_overlay and ctx.structure.overlay_size > 100 * 1024 and score > 5:
+            weight = self._weights.get("large_overlay", 5)
+            score += weight
+            size_kb = ctx.structure.overlay_size / 1024
+            reasons.append(f"Large overlay data: {size_kb:.1f} KB")
         return score, reasons
 
     def _check_relocations(
@@ -471,13 +469,10 @@ class HeuristicDetector(BaseDetector):
         if ctx.structure is None:
             return score, reasons
 
-        if not ctx.structure.has_debug_info:
-            # Correlated guard: only add score when there is already
-            # meaningful suspicion from other signals (score > 10 proxy).
-            if score > 10:
-                weight = self._weights.get("missing_debug_info", 3)
-                score += weight
-                reasons.append("No debug information present")
+        if not ctx.structure.has_debug_info and score > 10:
+            weight = self._weights.get("missing_debug_info", 3)
+            score += weight
+            reasons.append("No debug information present")
         return score, reasons
 
     def _check_timestamp(

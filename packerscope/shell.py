@@ -14,7 +14,6 @@ Usage (direct / scripted):
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -221,9 +220,12 @@ class InteractiveShell:
                     ent = round(calculate_entropy(data), 4) if data else 0.0
                     chars = sec.characteristics
                     fp = []
-                    if chars & 0x20000000: fp.append("X")
-                    if chars & 0x40000000: fp.append("R")
-                    if chars & 0x80000000: fp.append("W")
+                    if chars & 0x20000000:
+                        fp.append("X")
+                    if chars & 0x40000000:
+                        fp.append("R")
+                    if chars & 0x80000000:
+                        fp.append("W")
                     sec_table.add_row(sec.name, f"{sec.virtual_size:,}",
                                       f"{sec.raw_size:,}", f"{ent:.4f}", "/".join(fp) or "-")
                 console.print(sec_table)
