@@ -35,6 +35,13 @@ _DYNAMIC_LOADING_APIS = {
 
 _NORMAL_IMPORT_RANGE = (30, 300)  # typical range for normal PE imports
 
+# Standard section names common in clean, legitimately compiled binaries
+_CLEAN_SECTION_NAMES = {
+    ".text", ".data", ".rdata", ".bss", ".idata", ".edata",
+    ".rsrc", ".reloc", ".pdata", ".xdata", ".tls", ".debug",
+    "CODE", "DATA", ".CRT", ".sxdata",
+}
+
 
 class IATDetector(BaseDetector):
     """Detect packing via Import Address Table anomalies.
@@ -95,31 +102,55 @@ class IATDetector(BaseDetector):
             if imported_set & _DYNAMIC_LOADING_APIS:
                 has_dynamic_loading = True
 
+        # --- Clean binary guard ---
+        # If all sections have standard names, no suspicious APIs, and
+        # the binary is not flagged for high entropy → it's almost certainly
+        # a small legitimate program; suppress the small-IAT penalty.
+        # NOTE: Zero imports is always suspicious — guard never applies there.
+        is_clean_binary = False
+        if ctx.sections and not suspicious_found and not has_dynamic_loading and total_imports > 0:
+            section_names_stripped = {
+                s.name.strip().rstrip("\x00").lower() for s in ctx.sections
+            }
+            all_standard = section_names_stripped.issubset(
+                {n.lower() for n in _CLEAN_SECTION_NAMES}
+            )
+            # Check entropy context is low / medium (not high)
+            entropy_is_normal = True
+            if ctx.entropy is not None:
+                from packerscope.core.enums import EntropyClass
+                entropy_is_normal = ctx.entropy.whole_file_class not in (
+                    EntropyClass.HIGH, EntropyClass.VERY_HIGH
+                )
+            if all_standard and entropy_is_normal:
+                is_clean_binary = True
+
         # --- Anomaly scoring ---
         anomaly_score = 0.0
 
-        # Very small IAT
-        if total_imports == 0:
-            is_packed = True
-            confidence = 0.80
-            anomaly_score = 1.0
-            reasons.append("No imports found (zero IAT)")
-        elif total_imports < 5:
-            is_packed = True
-            confidence = 0.75
-            anomaly_score = 0.9
-            reasons.append(f"Extremely small IAT: {total_imports} imports")
-        elif total_imports < 10:
-            is_packed = True
-            confidence = 0.65
-            anomaly_score = 0.7
-            reasons.append(f"Very small IAT: {total_imports} imports")
-        elif total_imports < 20:
-            confidence = 0.40
-            anomaly_score = 0.5
-            reasons.append(f"Small IAT: {total_imports} imports")
+        # Very small IAT — skip for clean standard binaries (e.g. simple C programs)
+        if not is_clean_binary:
+            if total_imports == 0:
+                is_packed = True
+                confidence = 0.80
+                anomaly_score = 1.0
+                reasons.append("No imports found (zero IAT)")
+            elif total_imports < 5:
+                is_packed = True
+                confidence = 0.75
+                anomaly_score = 0.9
+                reasons.append(f"Extremely small IAT: {total_imports} imports")
+            elif total_imports < 10:
+                is_packed = True
+                confidence = 0.65
+                anomaly_score = 0.7
+                reasons.append(f"Very small IAT: {total_imports} imports")
+            elif total_imports < 20:
+                confidence = 0.40
+                anomaly_score = 0.5
+                reasons.append(f"Small IAT: {total_imports} imports")
 
-        # Dynamic loading pattern
+        # Dynamic loading pattern (always checked — not suppressed by clean guard)
         if has_dynamic_loading:
             is_packed = True
             confidence = max(confidence, 0.70)
@@ -129,7 +160,7 @@ class IATDetector(BaseDetector):
                 "(LoadLibrary + GetProcAddress with minimal other imports)"
             )
 
-        # Suspicious APIs
+        # Suspicious APIs (always checked)
         if suspicious_found:
             sus_ratio = len(suspicious_found) / max(total_imports, 1)
             if sus_ratio > 0.5:
@@ -141,8 +172,8 @@ class IATDetector(BaseDetector):
                 + (f" (+{len(suspicious_found) - 8} more)" if len(suspicious_found) > 8 else "")
             )
 
-        # Very few DLLs
-        if dll_count <= 2 and total_imports > 0:
+        # Very few DLLs — skip for clean standard binaries
+        if not is_clean_binary and dll_count <= 2 and total_imports > 0:
             confidence = max(confidence, 0.45)
             reasons.append(f"Only {dll_count} DLL(s) imported")
 

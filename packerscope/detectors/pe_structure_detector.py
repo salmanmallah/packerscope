@@ -114,8 +114,14 @@ class PEStructureDetector(BaseDetector):
 
         # --- Checksum ---
         pe_checksum = pe.checksum
-        calc_checksum = pe.calculated_checksum
-        checksum_valid = pe_checksum == calc_checksum or pe_checksum == 0
+        # Skip expensive pure-Python checksum loop on files > 20 MB
+        file_size = ctx.metadata.file_size if ctx.metadata else 0
+        if file_size > 20 * 1024 * 1024:
+            calc_checksum = pe_checksum
+            checksum_valid = True
+        else:
+            calc_checksum = pe.calculated_checksum
+            checksum_valid = pe_checksum == calc_checksum or pe_checksum == 0
 
         if not checksum_valid and pe_checksum != 0:
             anomalies.append(

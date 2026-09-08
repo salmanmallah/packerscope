@@ -97,8 +97,9 @@ class EntryPointDetector(BaseDetector):
                 confidence = max(confidence, 0.50)
                 reasons.append("Jump chain detected at entry point")
 
-            # Check for NOP sleds
-            if disasm.detect_nop_sled(ep_data, threshold=5):
+            # Check for NOP sleds — use a high threshold to avoid compiler alignment NOPs.
+            # GCC/MinGW insert 9-12 NOPs for alignment; real packer NOP sleds are 16+.
+            if disasm.detect_nop_sled(ep_data, threshold=16):
                 nop_sled = True
                 confidence = max(confidence, 0.30)
                 reasons.append("NOP sled detected near entry point")

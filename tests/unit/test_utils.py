@@ -105,3 +105,17 @@ class TestFileHasher:
     def test_ssdeep_returns_string(self):
         result = FileHasher.compute_ssdeep(b"test data" * 100)
         assert isinstance(result, str)
+
+
+class TestAnalysisPool:
+    """Tests for AnalysisPool worker safety clamping."""
+
+    def test_worker_clamp_large_values(self):
+        from packerscope.utils.concurrency import AnalysisPool
+        pool = AnalysisPool(max_workers=100)
+        assert pool._max_workers == 16
+
+    def test_worker_normal_values(self):
+        from packerscope.utils.concurrency import AnalysisPool
+        pool = AnalysisPool(max_workers=4)
+        assert pool._max_workers == 4

@@ -43,40 +43,37 @@ for _packer, _sections in SUSPICIOUS_SECTION_NAMES.items():
 # ---------------------------------------------------------------------------
 
 SUSPICIOUS_APIS: Final[list[str]] = [
-    # Dynamic loading
+    # Dynamic loading (core packer pattern)
     "LoadLibraryA",
     "LoadLibraryW",
     "LoadLibraryExA",
     "LoadLibraryExW",
     "GetProcAddress",
-    # Memory manipulation
+    # Memory manipulation (used by unpackers to decompress into allocated memory)
     "VirtualAlloc",
     "VirtualAllocEx",
-    "VirtualProtect",
-    "VirtualProtectEx",
-    "VirtualFree",
-    # Thread / process injection
-    "CreateThread",
+    "VirtualProtectEx",   # Cross-process variant is much more suspicious
+    # Thread / process injection (almost never legitimate in standalone EXEs)
     "CreateRemoteThread",
     "WriteProcessMemory",
-    # NT-layer equivalents
+    # NT-layer equivalents (only used by advanced packers / injectors)
     "NtProtectVirtualMemory",
     "NtAllocateVirtualMemory",
     "NtWriteVirtualMemory",
-    # Decompression / memory copy
+    # Decompression / memory copy (used by unpackers)
     "RtlDecompressBuffer",
-    "RtlMoveMemory",
-    # Anti-debug
+    # Anti-debug (explicit debugger detection)
     "IsDebuggerPresent",
     "CheckRemoteDebuggerPresent",
     "NtQueryInformationProcess",
-    # Timing-based anti-analysis
-    "GetTickCount",
-    "QueryPerformanceCounter",
-    # Exception-based control flow
-    "SetUnhandledExceptionFilter",
 ]
-"""Win32 / NT APIs frequently used by packers for dynamic loading, unpacking, and anti-debug."""
+"""Win32 / NT APIs frequently used by packers for dynamic loading, unpacking, and anti-debug.
+
+NOTE: VirtualProtect (single-process) is intentionally excluded — it is called
+by the standard GCC/MinGW and MSVC runtimes for exception-handler table setup.
+SetUnhandledExceptionFilter, GetTickCount, and QueryPerformanceCounter are also
+excluded because they are present in virtually all legitimate compiled programs.
+"""
 
 SUSPICIOUS_API_SET: Final[frozenset[str]] = frozenset(SUSPICIOUS_APIS)
 """Frozen set variant for O(1) membership tests."""

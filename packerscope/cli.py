@@ -29,7 +29,7 @@ from packerscope.utils.logger import setup_logging
 console = Console()
 
 
-@click.group()
+@click.group(invoke_without_command=True)
 @click.version_option(__version__, prog_name="PackerScope")
 @click.option("--verbose", "-v", is_flag=True, help="Enable verbose logging")
 @click.option("--debug", is_flag=True, help="Enable debug logging")
@@ -45,6 +45,12 @@ def main(
     setup_logging(level=level, log_file=log_path, json_output=json_log)
     ctx.ensure_object(dict)
     ctx.obj["config"] = Config()
+
+    # Launch interactive shell when called with no subcommand
+    if ctx.invoked_subcommand is None:
+        from packerscope.shell import InteractiveShell
+        InteractiveShell(config=ctx.obj["config"]).run()
+
 
 
 @main.command()
@@ -162,7 +168,11 @@ def batch(
 
     console.print(table)
     packed_count = sum(1 for r in reports if r.verdict.is_packed)
-    console.print(f"\n[bold]Summary:[/bold] {packed_count}/{len(reports)} files detected as packed")
+    summary_text = f"\n[bold]Summary:[/bold] {packed_count}/{len(reports)} files detected as packed"
+    if len(reports) < len(pe_files):
+        skipped = len(pe_files) - len(reports)
+        summary_text += f" [yellow]({skipped} file(s) skipped due to errors or size limits)[/yellow]"
+    console.print(summary_text)
 
 
 @main.command()
@@ -222,7 +232,7 @@ def _analyze_single(orch: Orchestrator, file_path: Path) -> None:
 
 
 def _analyze_directory(orch: Orchestrator, dir_path: Path, config: Config) -> None:
-    """Analyze all PE files in a directory."""
+    """Analyze all PE files in a directory using the concurrent batch pipeline."""
     pe_files = _find_pe_files(dir_path)
     if not pe_files:
         console.print(f"[yellow]No PE files found in {dir_path}[/yellow]")
@@ -230,12 +240,14 @@ def _analyze_directory(orch: Orchestrator, dir_path: Path, config: Config) -> No
 
     console.print(f"[cyan]Found {len(pe_files)} PE file(s)[/cyan]")
     orch.initialize()
-    for f in pe_files:
-        try:
-            report = orch.analyze(f)
-            _print_report_summary(report)
-        except Exception as e:
-            console.print(f"[red]{f.name}: Error — {e}[/red]")
+    reports = orch.analyze_batch(pe_files)
+
+    for report in reports:
+        _print_report_summary(report)
+
+    if len(reports) < len(pe_files):
+        skipped = len(pe_files) - len(reports)
+        console.print(f"  [yellow]({skipped} file(s) skipped due to errors or size limits)[/yellow]")
 
 
 def _find_pe_files(directory: Path) -> list[Path]:

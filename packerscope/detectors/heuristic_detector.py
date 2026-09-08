@@ -391,15 +391,22 @@ class HeuristicDetector(BaseDetector):
         reasons: list[str],
         votes: dict[PackerType, float],
     ) -> tuple[float, list[str]]:
-        """Check for large overlay data."""
+        """Check for large overlay data.
+
+        Only flags overlays > 100 KB AND when other packer signals are already
+        present.  GCC/MinGW appends 30-80 KB of exception/debug data as overlay
+        in normal release builds, so a low threshold causes false positives.
+        """
         if ctx.structure is None:
             return score, reasons
 
-        if ctx.structure.has_overlay and ctx.structure.overlay_size > 4096:
-            weight = self._weights.get("large_overlay", 5)
-            score += weight
-            size_kb = ctx.structure.overlay_size / 1024
-            reasons.append(f"Large overlay data: {size_kb:.1f} KB")
+        if ctx.structure.has_overlay and ctx.structure.overlay_size > 100 * 1024:
+            # Correlated guard: only meaningful when other signals are present
+            if score > 5:
+                weight = self._weights.get("large_overlay", 5)
+                score += weight
+                size_kb = ctx.structure.overlay_size / 1024
+                reasons.append(f"Large overlay data: {size_kb:.1f} KB")
         return score, reasons
 
     def _check_relocations(
@@ -456,14 +463,21 @@ class HeuristicDetector(BaseDetector):
         reasons: list[str],
         votes: dict[PackerType, float],
     ) -> tuple[float, list[str]]:
-        """Check for missing debug information."""
+        """Check for missing debug information.
+
+        Only penalizes when ≥2 other positive signals are already present,
+        because most production release builds strip debug info legitimately.
+        """
         if ctx.structure is None:
             return score, reasons
 
         if not ctx.structure.has_debug_info:
-            weight = self._weights.get("missing_debug_info", 3)
-            score += weight
-            reasons.append("No debug information present")
+            # Correlated guard: only add score when there is already
+            # meaningful suspicion from other signals (score > 10 proxy).
+            if score > 10:
+                weight = self._weights.get("missing_debug_info", 3)
+                score += weight
+                reasons.append("No debug information present")
         return score, reasons
 
     def _check_timestamp(
@@ -473,15 +487,25 @@ class HeuristicDetector(BaseDetector):
         reasons: list[str],
         votes: dict[PackerType, float],
     ) -> tuple[float, list[str]]:
-        """Check for suspicious compile timestamp."""
+        """Check for suspicious compile timestamp.
+
+        Only penalizes when the timestamp anomaly is correlated with a small
+        import count (<15), because reproducible builds and stripped tools
+        legitimately use timestamp=0 without being packed.
+        """
         if ctx.structure is None:
             return score, reasons
 
         if not ctx.structure.compile_timestamp_valid:
-            weight = self._weights.get("suspicious_timestamp", 3)
-            score += weight
-            ts = ctx.structure.compile_timestamp
-            reasons.append(f"Suspicious compile timestamp: {ts}")
+            # Correlated guard: timestamp alone is not sufficient signal
+            small_imports = (
+                ctx.imports is not None and ctx.imports.total_imports < 15
+            )
+            if small_imports:
+                weight = self._weights.get("suspicious_timestamp", 3)
+                score += weight
+                ts = ctx.structure.compile_timestamp
+                reasons.append(f"Suspicious compile timestamp with minimal imports: {ts}")
         return score, reasons
 
     def _determine_packer(self, votes: dict[PackerType, float]) -> PackerType:

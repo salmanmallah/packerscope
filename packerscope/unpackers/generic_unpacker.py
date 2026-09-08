@@ -89,7 +89,7 @@ class GenericStaticUnpacker(BaseUnpacker):
                     except OSError as e:
                         logger.warning("overlay_write_failed", error=str(e))
 
-                # Try decompressing overlay with common algorithms
+                # Try decompressing overlay with common algorithms (capped at 32 MB)
                 for algo_name, decompress_fn in self._decompressors():
                     try:
                         decompressed = decompress_fn(overlay_data)
@@ -125,18 +125,27 @@ class GenericStaticUnpacker(BaseUnpacker):
 
     @staticmethod
     def _decompressors():
-        """Yield (name, function) pairs for common decompression algorithms."""
+        """Yield (name, function) pairs for common decompression algorithms with 32MB safety limit."""
         import zlib
 
-        yield "zlib", zlib.decompress
+        max_len = 32 * 1024 * 1024
+
+        def _safe_zlib(data: bytes, wbits: int = 0) -> bytes:
+            dco = zlib.decompressobj() if wbits == 0 else zlib.decompressobj(wbits)
+            return dco.decompress(data, max_len)
+
+        yield "zlib", lambda data: _safe_zlib(data, 0)
 
         try:
             import lzma
 
-            yield "lzma", lzma.decompress
+            def _safe_lzma(data: bytes) -> bytes:
+                dco = lzma.LZMADecompressor()
+                return dco.decompress(data, max_length=max_len)
+
+            yield "lzma", _safe_lzma
         except ImportError:
             pass
 
-        # Try zlib with different wbits
-        yield "zlib_raw", lambda data: zlib.decompress(data, -15)
-        yield "zlib_gzip", lambda data: zlib.decompress(data, 31)
+        yield "zlib_raw", lambda data: _safe_zlib(data, -15)
+        yield "zlib_gzip", lambda data: _safe_zlib(data, 31)

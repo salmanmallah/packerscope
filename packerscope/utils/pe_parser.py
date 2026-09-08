@@ -131,24 +131,27 @@ class PEParser:
         file_path: Path to the PE file on disk.
     """
 
-    def __init__(self, file_path: Path) -> None:
+    def __init__(self, file_path: Path, raw_data: bytes | None = None) -> None:
         self._file_path = file_path
         self._pe: pefile.PE | None = None
-        self._raw_data: bytes = b""
+        self._raw_data: bytes = raw_data if raw_data is not None else b""
         self._valid: bool = False
 
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
 
-    def load(self) -> None:
+    def load(self, data: bytes | None = None) -> None:
         """Parse the PE file.
 
         Sets :attr:`is_valid` to ``False`` on any ``pefile`` exception and
         logs a warning rather than propagating the error.
         """
+        if data is not None:
+            self._raw_data = data
         try:
-            self._raw_data = self._file_path.read_bytes()
+            if not self._raw_data:
+                self._raw_data = self._file_path.read_bytes()
             self._pe = pefile.PE(data=self._raw_data, fast_load=False)
             self._valid = True
             logger.debug(
@@ -172,11 +175,12 @@ class PEParser:
             self._valid = False
 
     def close(self) -> None:
-        """Release the underlying ``pefile.PE`` object."""
+        """Release the underlying ``pefile.PE`` object and buffer."""
         if self._pe is not None:
             with contextlib.suppress(Exception):
                 self._pe.close()
             self._pe = None
+        self._raw_data = b""
         self._valid = False
 
     # Context-manager support

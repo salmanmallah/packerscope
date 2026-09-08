@@ -22,9 +22,10 @@ ENV/
 .env
 .env.local
 
-# IDE
+# IDE & Agents
 .vscode/
 .idea/
+.agents/
 *.swp
 *.swo
 *~

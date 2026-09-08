@@ -6,24 +6,29 @@
 
 ## Features
 
+- **Interactive Terminal UI (TUI):**
+  - Launch `packerscope` with no arguments to enter a rich, menu-driven interactive shell with guided wizards, live scan results, settings tweaks, and session history tracking.
+
 - **Multi-layered Detection Pipeline:**
   - **Entropy Analysis:** Measures Shannon entropy across whole files, sections, and via sliding-window heuristics.
   - **Section Analysis:** Detects anomalous section names (e.g., `UPX0`, `.vmp0`), extreme virtual-to-raw size ratios, and abnormal permissions (RWX).
-  - **IAT Analysis:** Analyzes Import Address Table sparseness and suspicious loader API usage.
-  - **Entry Point Analysis:** Disassembles entry point instructions using Capstone to detect stubs, jump chains, and trampolines.
-  - **Structure Analysis:** Identifies structural PE header anomalies, misaligned headers, and invalid metadata.
+  - **IAT Analysis:** Analyzes Import Address Table sparseness and suspicious loader API usage with clean-binary whitelist protections.
+  - **Entry Point Analysis:** Disassembles entry point instructions using Capstone to detect stubs, jump chains, NOP sleds, and trampolines.
+  - **Structure Analysis:** Identifies structural PE header anomalies, misaligned headers, and invalid metadata with fast-path checksum bypass for large binaries.
   - **Signature Matching:** Built-in byte-pattern scanning using PEiD database signatures.
   - **YARA Scanning:** Deep static analysis utilizing community or custom YARA rules.
-  - **Heuristic Aggregator:** Combines weighted multi-module signals into an ensemble packing verdict.
+  - **Heuristic Aggregator:** Combines weighted multi-module signals with contextual correlation into an ensemble packing verdict (low false-positive rate on clean binaries).
 
-- **Automated Unpacking:**
+- **Automated Unpacking & Memory Safety:**
   - **UPXUnpacker:** Native decompression using the UPX binary.
-  - **GenericStaticUnpacker:** Framework for static decompression routines.
+  - **GenericStaticUnpacker:** Safe streaming static decompression (bounded to 32 MB) to prevent memory exhaustion on large installers.
   - **DynamicUnpacker:** Dynamic emulation and instrumentation unpacker integration.
 
 - **Verification Subsystem:** Automatically verifies unpacked binaries by validating PE integrity, entropy reduction, and IAT restoration.
 
 - **Multi-Format Reporting:** Generates structured reports in JSON, CSV, Markdown, and HTML formats.
+
+- **High Performance & Concurrency:** Multi-threaded batch processing with worker thread safety clamping and in-memory buffer deduplication.
 
 ---
 
@@ -125,7 +130,15 @@ for res in results:
 
 ## Command Line Interface (CLI)
 
-PackerScope can also be executed directly from your terminal:
+PackerScope can be executed in interactive mode or directly via subcommands:
+
+### Interactive Shell Mode (TUI)
+
+Simply run `packerscope` without arguments to launch the interactive terminal wizard:
+
+```bash
+packerscope
+```
 
 ### Analyze a Single File
 
@@ -149,11 +162,12 @@ packerscope info samples/sample.exe
 
 ## Architecture
 
-1. **Orchestrator:** Coordinates pipeline lifecycle: Initialization -> Detection -> Verdict -> Unpack -> Verify -> Report.
-2. **PEContext:** Central blackboard state object. Parsed PE artifacts and detector results are shared here.
-3. **Plugin Manager:** Dynamically discovers and loads detectors, unpackers, reporters, and verifiers.
-4. **Detectors:** Independent modules implementing `BaseDetector`, executed in priority order.
-5. **Unpackers:** Modules implementing `BaseUnpacker`, invoked based on verdict classification.
+1. **Interactive Shell:** Rich-based terminal UI providing menu navigation, wizards, live status, and settings.
+2. **Orchestrator:** Coordinates pipeline lifecycle: Initialization -> Detection -> Verdict -> Unpack -> Verify -> Report.
+3. **PEContext:** Central blackboard state object. Parsed PE artifacts and detector results are shared here.
+4. **Plugin Manager:** Dynamically discovers and loads detectors, unpackers, reporters, and verifiers.
+5. **Detectors:** Independent modules implementing `BaseDetector`, executed in priority order.
+6. **Unpackers:** Modules implementing `BaseUnpacker`, invoked based on verdict classification.
 
 ---
 
@@ -163,7 +177,8 @@ packerscope info samples/sample.exe
 packer_identifier_framework/
 ├── packerscope/
 │   ├── __init__.py            # Top-level public API (scan, detect, batch_scan)
-│   ├── cli.py                 # Command-line interface
+│   ├── cli.py                 # Command-line interface & subcommand dispatcher
+│   ├── shell.py               # Interactive Shell & TUI wizard
 │   ├── config.py              # Central configuration (Pydantic Settings)
 │   ├── constants.py           # Thresholds and heuristics constants
 │   ├── context.py             # PEContext (Blackboard state)
@@ -175,9 +190,9 @@ packer_identifier_framework/
 │   ├── reporters/             # Report generators (JSON, CSV, HTML, MD)
 │   ├── signatures/            # PEiD signature database & parser
 │   ├── unpackers/             # Unpacker implementations
-│   ├── utils/                 # Binary analysis helpers & structured logging
+│   ├── utils/                 # Binary analysis helpers, concurrency & structured logging
 │   └── verification/          # Post-unpack verification logic
-├── tests/                     # Unit and Integration tests
+├── tests/                     # Unit and Integration tests (116 passing tests)
 ├── pyproject.toml             # Packaging metadata and dependency definitions
 └── requirements.txt           # Flat dependency list
 ```

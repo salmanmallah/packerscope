@@ -17,7 +17,7 @@ from packerscope.orchestrator import Orchestrator
 try:
     __version__ = version("packerscope")
 except PackageNotFoundError:
-    __version__ = "0.2.2"
+    __version__ = "0.3.0"
 __author__ = "Salman Mallah"
 __maintainer__ = "Salman Mallah"
 __email__ = "mallahsalman06@gmail.com"
@@ -138,13 +138,21 @@ def batch_scan(
     if isinstance(targets, (str, Path)):
         p = Path(targets)
         if p.is_dir():
+            from packerscope.constants import SUPPORTED_EXTENSIONS
             pattern = "**/*" if recursive else "*"
-            file_paths = [f for f in p.glob(pattern) if f.is_file()]
+            file_paths = [
+                f for f in p.glob(pattern)
+                if f.is_file() and f.suffix.lower() in SUPPORTED_EXTENSIONS
+            ]
         elif p.is_file():
             file_paths = [p]
         else:
             parent = p.parent if p.parent.exists() else Path(".")
-            file_paths = [f for f in parent.glob(p.name) if f.is_file()]
+            from packerscope.constants import SUPPORTED_EXTENSIONS
+            file_paths = [
+                f for f in parent.glob(p.name)
+                if f.is_file() and f.suffix.lower() in SUPPORTED_EXTENSIONS
+            ]
     else:
         file_paths = [Path(t) for t in targets]
 

@@ -104,3 +104,18 @@ class TestOrchestrator:
         reports = orch.analyze_batch([file1, file2], max_workers=2)
         assert len(reports) == 2
         assert all(isinstance(r, AnalysisReport) for r in reports)
+
+    def test_batch_analyze_with_oversized_file(self, tmp_path: Path):
+        """Verify analyze_batch isolates oversized file error and completes valid files."""
+        config = Config(max_file_size=100)
+        orch = Orchestrator(config)
+
+        valid_file = tmp_path / "valid.exe"
+        valid_file.write_bytes(b"MZ" + b"\x00" * 50)
+
+        oversized_file = tmp_path / "huge.exe"
+        oversized_file.write_bytes(b"MZ" + b"\x00" * 500)
+
+        reports = orch.analyze_batch([valid_file, oversized_file], max_workers=2)
+        assert len(reports) == 1
+        assert reports[0].file_name == "valid.exe"

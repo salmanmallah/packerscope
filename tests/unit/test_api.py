@@ -61,3 +61,11 @@ class TestTopLevelAPI:
         results = packerscope.batch_scan(tmp_path)
         assert len(results) >= 1
         assert results[0].file_name == "sample.exe"
+
+    def test_batch_scan_ignores_non_pe_files(self, sample_pe_file: Path, tmp_path: Path) -> None:
+        (tmp_path / "readme.txt").write_text("hello")
+        (tmp_path / "data.json").write_text("{}")
+        (tmp_path / "script.py").write_text("print(1)")
+        results = packerscope.batch_scan(tmp_path)
+        assert len(results) == 1
+        assert results[0].file_name == "sample.exe"

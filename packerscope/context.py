@@ -147,8 +147,8 @@ class PEContext:
         # Compute hashes
         hashes = FileHasher.compute_all(self.raw_data)
 
-        # Parse PE
-        self.pe = PEParser(self.file_path)
+        # Parse PE (reusing raw_data buffer)
+        self.pe = PEParser(self.file_path, raw_data=self.raw_data)
         try:
             self.pe.load()
         except Exception as e:
@@ -306,9 +306,11 @@ class PEContext:
         )
 
     def close(self) -> None:
-        """Release resources held by the PE parser."""
+        """Release resources held by the PE parser and clear byte buffers."""
         if self.pe is not None:
             self.pe.close()
+            self.pe = None
+        self.raw_data = b""
 
     def __enter__(self) -> PEContext:
         return self

@@ -338,3 +338,184 @@ class TestHeuristicDetector:
         result = detector.detect(ctx)
         assert result.is_packed
         assert result.confidence > 0
+
+
+# ── IAT Detector Clean-Binary Guard Tests ─────────────────────────────────
+
+
+class TestIATDetectorCleanBinaryGuard:
+    """Verify that minimal legitimate binaries are not falsely flagged."""
+
+    def _make_clean_ctx(self, total_imports: int = 8):
+        """Context that looks like a small clean C program."""
+        ctx = make_ctx()
+        # Standard clean section names only
+        from packerscope.core.enums import EntropyClass
+        from packerscope.core.models import EntropyResult, SectionEntropy
+
+        ctx.sections = [
+            SectionInfo(
+                name=".text",
+                virtual_address=0x1000,
+                virtual_size=4096,
+                raw_size=4096,
+                raw_offset=0x400,
+                entropy=3.5,
+                entropy_class=EntropyClass.LOW,
+                is_executable=True,
+                is_writable=False,
+                is_readable=True,
+                is_rwx=False,
+                flags=["CNT_CODE", "MEM_EXECUTE", "MEM_READ"],
+                size_ratio=1.0,
+            ),
+            SectionInfo(
+                name=".data",
+                virtual_address=0x2000,
+                virtual_size=512,
+                raw_size=512,
+                raw_offset=0x1400,
+                entropy=2.0,
+                entropy_class=EntropyClass.LOW,
+                is_executable=False,
+                is_writable=True,
+                is_readable=True,
+                is_rwx=False,
+                flags=["CNT_INITIALIZED_DATA", "MEM_READ", "MEM_WRITE"],
+                size_ratio=1.0,
+            ),
+        ]
+        ctx.entropy = EntropyResult(
+            whole_file_entropy=3.2,
+            whole_file_class=EntropyClass.LOW,
+            section_entropies=[
+                SectionEntropy(name=".text", entropy=3.5,
+                               entropy_class=EntropyClass.LOW, offset=0x400, size=4096),
+                SectionEntropy(name=".data", entropy=2.0,
+                               entropy_class=EntropyClass.LOW, offset=0x1400, size=512),
+            ],
+            max_section_entropy=3.5,
+            min_section_entropy=2.0,
+            mean_section_entropy=2.75,
+        )
+        # Simulate a small but legitimate import set
+        fns = [f"Func{i}" for i in range(total_imports)]
+        ctx.pe._imports = [MockImport("kernel32.dll", fns[:5]),
+                           MockImport("user32.dll", fns[5:])]
+        return ctx
+
+    def test_small_clean_program_not_packed(self):
+        """A minimal clean C program with 8 imports should NOT be flagged."""
+        ctx = self._make_clean_ctx(total_imports=8)
+        detector = IATDetector()
+        result = detector.detect(ctx)
+        # Clean binary guard should suppress the small-IAT penalty
+        assert not result.is_packed, (
+            f"False positive: clean binary flagged as packed "
+            f"(confidence={result.confidence}, reasons={result.reasons})"
+        )
+
+    def test_zero_imports_still_flagged(self):
+        """Zero imports should always be suspicious even for standard sections."""
+        ctx = self._make_clean_ctx(total_imports=0)
+        ctx.pe._imports = []
+        detector = IATDetector()
+        result = detector.detect(ctx)
+        # Zero IAT is suspicious even on clean-looking binaries
+        assert result.is_packed
+
+    def test_tiny_iat_with_high_entropy_flagged(self):
+        """Small IAT + high entropy = packed (guard should not suppress)."""
+        ctx = self._make_clean_ctx(total_imports=5)
+        from packerscope.core.enums import EntropyClass
+        from packerscope.core.models import EntropyResult, SectionEntropy
+        ctx.entropy = EntropyResult(
+            whole_file_entropy=7.8,
+            whole_file_class=EntropyClass.VERY_HIGH,
+            section_entropies=[
+                SectionEntropy(name=".text", entropy=7.8,
+                               entropy_class=EntropyClass.VERY_HIGH, offset=0x400, size=4096),
+            ],
+            max_section_entropy=7.8,
+            min_section_entropy=7.8,
+            mean_section_entropy=7.8,
+        )
+        detector = IATDetector()
+        result = detector.detect(ctx)
+        assert result.is_packed
+
+
+# ── Heuristic Detector Guard Tests ────────────────────────────────────────
+
+
+class TestHeuristicGuards:
+    """Test that debug-info and timestamp checks require correlated signals."""
+
+    def _make_minimal_ctx(self):
+        """Minimal context with no strong packer signals."""
+        ctx = make_ctx()
+        from packerscope.core.enums import EntropyClass
+        from packerscope.core.models import (
+            EntropyResult, ImportAnalysis, SectionEntropy
+        )
+        ctx.sections = []
+        ctx.entropy = EntropyResult(
+            whole_file_entropy=3.0,
+            whole_file_class=EntropyClass.LOW,
+            section_entropies=[],
+            max_section_entropy=3.0,
+            min_section_entropy=3.0,
+            mean_section_entropy=3.0,
+        )
+        ctx.imports = ImportAnalysis(
+            total_imports=80,
+            dll_count=5,
+            api_count=80,
+            dlls=["kernel32.dll"],
+            suspicious_apis=[],
+            has_dynamic_loading=False,
+            anomaly_score=0.0,
+            imports=[],
+        )
+        return ctx
+
+    def test_missing_debug_info_alone_not_scored(self):
+        """Missing debug info should not add to score when score is still low."""
+        ctx = self._make_minimal_ctx()
+        from unittest.mock import MagicMock
+        struct = MagicMock()
+        struct.has_debug_info = False
+        struct.has_relocations = True
+        struct.is_dll = False
+        struct.has_overlay = False
+        struct.compile_timestamp_valid = True
+        struct.section_alignment = 0x1000
+        struct.file_alignment = 0x200
+        ctx.structure = struct
+
+        detector = HeuristicDetector()
+        result = detector.detect(ctx)
+        # No strong signals → should remain CLEAN despite missing debug info
+        assert not result.is_packed
+        assert "No debug information present" not in result.reasons
+
+    def test_timestamp_zero_with_large_imports_not_scored(self):
+        """Timestamp=0 with many imports (>15) should NOT trigger penalty."""
+        ctx = self._make_minimal_ctx()
+        from unittest.mock import MagicMock
+        struct = MagicMock()
+        struct.has_debug_info = True
+        struct.has_relocations = True
+        struct.is_dll = False
+        struct.has_overlay = False
+        struct.compile_timestamp_valid = False   # timestamp anomaly
+        struct.compile_timestamp = "1970-01-01"
+        struct.section_alignment = 0x1000
+        struct.file_alignment = 0x200
+        ctx.structure = struct
+        # 80 imports → guard should block the timestamp penalty
+
+        detector = HeuristicDetector()
+        result = detector.detect(ctx)
+        assert not result.is_packed
+        assert all("timestamp" not in r.lower() for r in result.reasons)

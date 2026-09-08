@@ -39,17 +39,21 @@ __all__ = [
 logger: structlog.stdlib.BoundLogger = structlog.get_logger(__name__)
 
 
+MAX_SAFE_WORKERS: int = 16
+
+
 class AnalysisPool:
     """Thread-pool executor with Rich progress tracking.
 
     Args:
         max_workers: Maximum number of worker threads.  Defaults to ``4``.
+            Clamped to a maximum of 16 to prevent memory exhaustion on large binaries.
     """
 
     def __init__(self, max_workers: int = 4) -> None:
         if max_workers < 1:
             raise ValueError(f"max_workers must be >= 1, got {max_workers}")
-        self._max_workers = max_workers
+        self._max_workers = min(max_workers, MAX_SAFE_WORKERS)
 
     # ------------------------------------------------------------------
     # Public API
@@ -114,9 +118,9 @@ class AnalysisPool:
                     try:
                         results[idx] = future.result()
                     except Exception as exc:
-                        logger.error(
+                        logger.debug(
                             "file_analysis_failed",
-                            file=str(file_path),
+                            file=file_path.name,
                             error=str(exc),
                             exc_info=True,
                         )
