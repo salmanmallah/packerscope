@@ -36,13 +36,6 @@ __all__ = [
 
 logger: structlog.stdlib.BoundLogger = structlog.get_logger(__name__)
 
-# ---------------------------------------------------------------------------
-# Threshold constants — kept in sync with EntropyClass.from_value()
-# ---------------------------------------------------------------------------
-ENTROPY_LOW_THRESHOLD: float = 3.5
-ENTROPY_MEDIUM_THRESHOLD: float = 6.0
-ENTROPY_HIGH_THRESHOLD: float = 7.2
-
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -177,7 +170,10 @@ def calculate_sliding_window_entropy(
     return results
 
 
-def classify_entropy(entropy_value: float) -> EntropyClass:
+def classify_entropy(
+    entropy_value: float,
+    thresholds: object | None = None,
+) -> EntropyClass:
     """Map a Shannon entropy value to a discrete classification.
 
     Delegates to :meth:`EntropyClass.from_value` so thresholds are
@@ -185,6 +181,8 @@ def classify_entropy(entropy_value: float) -> EntropyClass:
 
     Args:
         entropy_value: Entropy in bits-per-byte (``0.0 … 8.0``).
+        thresholds: Optional ``EntropyThresholds`` instance overriding
+            the default band boundaries.
 
     Returns:
         The corresponding :class:`EntropyClass` member.
@@ -197,7 +195,7 @@ def classify_entropy(entropy_value: float) -> EntropyClass:
     """
     # Clamp to valid range rather than raising on edge-case floats
     clamped = max(0.0, min(entropy_value, 8.0))
-    return EntropyClass.from_value(clamped)
+    return EntropyClass.from_value(clamped, thresholds=thresholds)
 
 
 # ---------------------------------------------------------------------------

@@ -2,18 +2,29 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
-from unittest.mock import MagicMock, PropertyMock
+from unittest.mock import MagicMock
 
 import pytest
 
+from packerscope.config import Config, EntropyThresholds, HeuristicWeights
+from packerscope.context import PEContext
 from packerscope.core.enums import DetectionMethod, EntropyClass, PackerType
-from packerscope.core.models import DetectionResult, EntropyResult, SectionEntropy, SectionInfo
+from packerscope.core.models import (
+    DetectionResult,
+    EntropyResult,
+    ImportAnalysis,
+    SectionEntropy,
+    SectionInfo,
+)
 from packerscope.detectors.entropy_detector import EntropyDetector
+from packerscope.detectors.entrypoint_detector import EntryPointDetector
 from packerscope.detectors.heuristic_detector import HeuristicDetector
 from packerscope.detectors.iat_detector import IATDetector
 from packerscope.detectors.section_detector import SectionDetector
 from packerscope.signatures.peid_parser import PEiDParser
+from tests.helpers.pe_builder import build_minimal_pe
 
 # ── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -129,6 +140,48 @@ class TestEntropyDetector:
         detector.detect(ctx)
         assert ctx.entropy is not None
 
+    def test_medium_entropy_6_2_not_packed(self, tmp_path: Path):
+        """M1: PE section with ~6.2 entropy is classified as MEDIUM and not flagged as packed."""
+        # 74 distinct byte values uniformly repeated -> Shannon entropy ~ log2(74) ~= 6.21
+        sec_payload = bytes(i % 74 for i in range(4096))
+        pe_bytes = build_minimal_pe(
+            sections=[{"name": ".text", "data": sec_payload, "chars": 0x60000020}],
+            has_relocations=False,
+            imports={},
+        )
+        sample = tmp_path / "med62.exe"
+        sample.write_bytes(pe_bytes)
+
+        with PEContext(sample) as ctx:
+            assert ctx.initialize() is True
+            result = EntropyDetector().detect(ctx)
+            assert not result.is_packed
+            assert ctx.entropy is not None
+            text_sec = ctx.entropy.section_entropies[0]
+            assert 6.0 <= text_sec.entropy < 6.5
+            assert text_sec.entropy_class is EntropyClass.MEDIUM
+
+    def test_custom_entropy_thresholds(self, tmp_path: Path):
+        """M1/M9: EntropyDetector respects custom EntropyThresholds."""
+        sec_payload = bytes(i % 74 for i in range(4096))
+        pe_bytes = build_minimal_pe(
+            sections=[{"name": ".text", "data": sec_payload, "chars": 0x60000020}],
+            has_relocations=False,
+            imports={},
+        )
+        sample = tmp_path / "custom_thresh.exe"
+        sample.write_bytes(pe_bytes)
+
+        thresholds = EntropyThresholds(low_max=2.0, medium_max=5.0, high_max=6.0)
+        with PEContext(
+            sample, config=Config(output_dir=tmp_path, entropy_thresholds=thresholds)
+        ) as ctx:
+            assert ctx.initialize() is True
+            result = EntropyDetector().detect(ctx)
+            assert result.is_packed
+            assert ctx.entropy is not None
+            assert ctx.entropy.section_entropies[0].entropy_class is EntropyClass.VERY_HIGH
+
 
 # ── Section Detector Tests ─────────────────────────────────────────────────
 
@@ -197,6 +250,74 @@ class TestSectionDetector:
         result = detector.detect(ctx)
         assert result.is_packed
         assert result.packer_hint == PackerType.UPX
+
+    def test_extra_section_signatures_respected(self, tmp_path: Path):
+        """M9: Config.extra_section_signatures maps custom section names to PackerType."""
+        pe_bytes = build_minimal_pe(
+            sections=[
+                {"name": ".text", "data": b"\x55\x8b\xec" * 200, "chars": 0x60000020},
+                {"name": ".custpk", "data": b"\x90" * 512, "chars": 0x60000020},
+            ]
+        )
+        sample = tmp_path / "custom_sec.exe"
+        sample.write_bytes(pe_bytes)
+
+        cfg = Config(
+            output_dir=tmp_path,
+            extra_section_signatures={"vmprotect": [".custpk"]},
+        )
+        with PEContext(sample, config=cfg) as ctx:
+            assert ctx.initialize() is True
+            result = SectionDetector(extra_section_signatures=cfg.extra_section_signatures).detect(
+                ctx
+            )
+            assert result.is_packed
+            assert result.packer_hint == PackerType.VMPROTECT
+
+
+# ── EntryPoint Detector Tests ─────────────────────────────────────────────
+
+
+class TestEntryPointDetector:
+    """Tests for EntryPointDetector."""
+
+    def test_longest_stub_pattern_pushad_call_wins(self, tmp_path: Path):
+        """L1: PUSHAD + CALL (\\x60\\xe8) matches before single-byte PUSHAD (\\x60)."""
+        ep_stub = b"\x60\xe8\x00\x00\x00\x00" + b"\x90" * 250
+        pe_bytes = build_minimal_pe(ep_bytes=ep_stub)
+        sample = tmp_path / "upx_ep.exe"
+        sample.write_bytes(pe_bytes)
+
+        with PEContext(sample) as ctx:
+            assert ctx.initialize() is True
+            result = EntryPointDetector().detect(ctx)
+            assert result.is_packed
+            assert result.details["stub_type"] == "PUSHAD + CALL (UPX/ASPack-style)"
+            assert ctx.entrypoint is not None
+            assert ctx.entrypoint.stub_type == "PUSHAD + CALL (UPX/ASPack-style)"
+            assert any("PUSHAD + CALL (UPX/ASPack-style)" in r for r in result.reasons)
+            assert not any("PUSHAD (common packer prologue)" in r for r in result.reasons)
+
+    def test_config_entry_point_bytes_respected(self, tmp_path: Path):
+        """M9: Config(entry_point_bytes=64) limits how many EP bytes EntryPointDetector reads."""
+        pe_bytes = build_minimal_pe()
+        sample = tmp_path / "ep64.exe"
+        sample.write_bytes(pe_bytes)
+
+        cfg = Config(output_dir=tmp_path, entry_point_bytes=64)
+        with PEContext(sample, config=cfg) as ctx:
+            assert ctx.initialize() is True
+            assert ctx.pe is not None
+            orig_ep_data = ctx.pe.entry_point_data
+            called_sizes: list[int] = []
+
+            def spy_ep_data(size: int = 256) -> bytes:
+                called_sizes.append(size)
+                return orig_ep_data(size)
+
+            ctx.pe.entry_point_data = spy_ep_data  # type: ignore[method-assign]
+            EntryPointDetector().detect(ctx)
+            assert called_sizes == [64]
 
 
 # ── IAT Detector Tests ────────────────────────────────────────────────────
@@ -312,8 +433,33 @@ class TestHeuristicDetector:
             min_section_entropy=7.5,
             mean_section_entropy=7.55,
         )
-        ctx.sections = []
-        ctx.imports = None
+        ctx.sections = [
+            SectionInfo(
+                name="UPX0",
+                virtual_address=0x1000,
+                virtual_size=4096,
+                raw_size=4096,
+                raw_offset=0x200,
+                entropy=7.5,
+                entropy_class=EntropyClass.VERY_HIGH,
+                is_executable=True,
+                is_writable=True,
+                is_readable=True,
+                is_rwx=True,
+                flags=["MEM_EXECUTE", "MEM_READ", "MEM_WRITE"],
+                size_ratio=1.0,
+            )
+        ]
+        ctx.imports = ImportAnalysis(
+            total_imports=2,
+            dll_count=1,
+            api_count=2,
+            dlls=["kernel32.dll"],
+            suspicious_apis=["VirtualAlloc", "VirtualProtect"],
+            has_dynamic_loading=True,
+            anomaly_score=0.9,
+            imports=[],
+        )
         ctx.structure = None
         ctx.entrypoint = None
         ctx.detection_results = {
@@ -337,7 +483,92 @@ class TestHeuristicDetector:
         detector = HeuristicDetector()
         result = detector.detect(ctx)
         assert result.is_packed
-        assert result.confidence > 0
+        assert result.confidence >= 0.40
+
+    def test_single_signal_normalized_against_max_score(self):
+        """H5: A single RWX section signal normalizes against max_score (never 1.0)."""
+        ctx = make_ctx()
+        ctx.sections = [
+            SectionInfo(
+                name=".text",
+                virtual_address=0x1000,
+                virtual_size=4096,
+                raw_size=4096,
+                raw_offset=0x200,
+                entropy=4.5,
+                entropy_class=EntropyClass.MEDIUM,
+                is_executable=True,
+                is_writable=True,
+                is_readable=True,
+                is_rwx=True,
+                flags=["MEM_EXECUTE", "MEM_READ", "MEM_WRITE"],
+                size_ratio=1.0,
+            )
+        ]
+        weights = HeuristicWeights()
+        detector = HeuristicDetector(weights=weights)
+        result = detector.detect(ctx)
+        expected = weights.rwx_sections / weights.max_score
+        assert abs(result.confidence - expected) < 1e-6
+        assert result.confidence < 1.0
+        assert not result.is_packed
+
+    def test_custom_heuristic_weights_respected(self):
+        """H5/M9: Passing custom HeuristicWeights changes normalized confidence."""
+        ctx = make_ctx()
+        ctx.sections = [
+            SectionInfo(
+                name=".text",
+                virtual_address=0x1000,
+                virtual_size=4096,
+                raw_size=4096,
+                raw_offset=0x200,
+                entropy=4.5,
+                entropy_class=EntropyClass.MEDIUM,
+                is_executable=True,
+                is_writable=True,
+                is_readable=True,
+                is_rwx=True,
+                flags=["MEM_EXECUTE", "MEM_READ", "MEM_WRITE"],
+                size_ratio=1.0,
+            )
+        ]
+        custom_weights = HeuristicWeights(rwx_sections=120)
+        detector = HeuristicDetector(weights=custom_weights)
+        result = detector.detect(ctx)
+        assert abs(result.confidence - (120 / custom_weights.max_score)) < 1e-6
+        assert result.confidence > HeuristicWeights().rwx_sections / HeuristicWeights().max_score
+
+    def test_compressed_resources_signal_scored(self, tmp_path: Path):
+        """H5: High-entropy .rsrc section (>1024B) adds weights.compressed_resources."""
+        pe_bytes = build_minimal_pe(
+            sections=[
+                {"name": ".text", "data": b"\x55\x8b\xec" * 200, "chars": 0x60000020},
+                {"name": ".rsrc", "data": os.urandom(2048), "chars": 0x40000040},
+            ]
+        )
+        sample = tmp_path / "rsrc_high.exe"
+        sample.write_bytes(pe_bytes)
+
+        weights = HeuristicWeights()
+        with PEContext(sample) as ctx:
+            assert ctx.initialize() is True
+            result = HeuristicDetector(weights=weights).detect(ctx)
+            assert result.details["raw_score"] == weights.compressed_resources
+            assert any("Compressed" in r and ".rsrc" in r for r in result.reasons)
+
+    def test_clean_pe_heuristic_packer_hint_is_none(self, tmp_path: Path):
+        """L6: Clean PE produces not is_packed and packer_hint == PackerType.NONE."""
+        sample = tmp_path / "clean.exe"
+        sample.write_bytes(build_minimal_pe())
+
+        with PEContext(sample) as ctx:
+            assert ctx.initialize() is True
+            result = HeuristicDetector().detect(ctx)
+            assert not result.is_packed
+            assert result.packer_hint == PackerType.NONE
+            assert ctx.verdict is not None
+            assert ctx.verdict.packer == PackerType.NONE
 
 
 # ── IAT Detector Clean-Binary Guard Tests ─────────────────────────────────

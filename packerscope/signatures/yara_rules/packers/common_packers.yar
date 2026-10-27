@@ -3,6 +3,8 @@
  * Defensive security research and malware analysis only.
  */
 
+import "pe"
+
 rule UPX_packed {
     meta:
         author = "PackerScope"
@@ -11,13 +13,23 @@ rule UPX_packed {
         confidence = "0.90"
     strings:
         $upx_magic = "UPX!" ascii
-        $upx_sec0 = "UPX0" ascii
-        $upx_sec1 = "UPX1" ascii
         $stub1 = { 60 BE ?? ?? ?? ?? 8D BE ?? ?? ?? ?? 57 83 CD FF }
         $stub2 = { 60 BE ?? ?? ?? ?? 8D BE ?? ?? ?? ?? 57 89 E5 8D 9C 24 }
     condition:
         uint16(0) == 0x5A4D and
-        ($upx_magic or ($upx_sec0 and $upx_sec1) or $stub1 or $stub2)
+        filesize < 20MB and
+        (
+            $upx_magic or
+            $stub1 or
+            $stub2 or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == "UPX0" or
+                pe.sections[i].name == "UPX1" or
+                pe.sections[i].name == "UPX2" or
+                pe.sections[i].name == ".UPX0" or
+                pe.sections[i].name == ".UPX1"
+            )
+        )
 }
 
 rule ASPack_packed {
@@ -27,13 +39,20 @@ rule ASPack_packed {
         packer = "ASPack"
         confidence = "0.85"
     strings:
-        $sec_name = ".aspack" ascii
-        $sec_name2 = ".adata" ascii
         $stub1 = { 60 E8 03 00 00 00 E9 EB 04 5D 45 55 C3 E8 01 }
         $stub2 = { 60 E8 02 00 00 00 EB 09 5D 55 }
     condition:
         uint16(0) == 0x5A4D and
-        ($sec_name or $sec_name2 or $stub1 or $stub2)
+        filesize < 20MB and
+        (
+            $stub1 or
+            $stub2 or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == ".aspack" or
+                pe.sections[i].name == ".adata" or
+                pe.sections[i].name == "ASPack"
+            )
+        )
 }
 
 rule MPRESS_packed {
@@ -43,12 +62,17 @@ rule MPRESS_packed {
         packer = "MPRESS"
         confidence = "0.85"
     strings:
-        $sec1 = ".MPRESS1" ascii
-        $sec2 = ".MPRESS2" ascii
         $stub = { 60 E8 00 00 00 00 58 05 ?? ?? ?? ?? 8B 30 03 F0 }
     condition:
         uint16(0) == 0x5A4D and
-        (($sec1 and $sec2) or $stub)
+        filesize < 20MB and
+        (
+            $stub or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == ".MPRESS1" or
+                pe.sections[i].name == ".MPRESS2"
+            )
+        )
 }
 
 rule FSG_packed {
@@ -62,7 +86,9 @@ rule FSG_packed {
         $stub2 = { 87 25 ?? ?? ?? ?? 61 94 55 A4 B6 80 FF 13 }
         $stub3 = { BB D0 01 40 00 BF 00 10 40 00 BE ?? ?? ?? ?? 53 }
     condition:
-        uint16(0) == 0x5A4D and ($stub1 or $stub2 or $stub3)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        ($stub1 or $stub2 or $stub3)
 }
 
 rule PECompact_packed {
@@ -74,9 +100,17 @@ rule PECompact_packed {
     strings:
         $marker = "PECompact2" ascii nocase
         $stub = { B8 ?? ?? ?? ?? 50 64 FF 35 00 00 00 00 64 89 25 00 00 00 00 33 C0 89 08 50 }
-        $sec = ".pec" ascii
     condition:
-        uint16(0) == 0x5A4D and ($marker or $stub or $sec)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        (
+            $marker or
+            $stub or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name matches /^\.pec/i or
+                pe.sections[i].name == "PEC2"
+            )
+        )
 }
 
 rule NSPack_packed {
@@ -88,9 +122,17 @@ rule NSPack_packed {
     strings:
         $stub1 = { 9C 60 E8 00 00 00 00 5D 83 ED 07 8D 85 }
         $stub2 = { 9C 60 E8 00 00 00 00 5D B8 07 00 00 00 2B E8 }
-        $sec = ".nsp" ascii
     condition:
-        uint16(0) == 0x5A4D and ($stub1 or $stub2 or $sec)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        (
+            $stub1 or
+            $stub2 or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name matches /^\.nsp/i or
+                pe.sections[i].name matches /^nsp/i
+            )
+        )
 }
 
 rule Petite_packed {
@@ -101,9 +143,16 @@ rule Petite_packed {
         confidence = "0.85"
     strings:
         $stub = { B8 ?? ?? ?? ?? 68 ?? ?? ?? ?? 64 FF 35 00 00 00 00 64 89 25 00 00 00 00 66 9C 60 50 }
-        $sec = ".petite" ascii
     condition:
-        uint16(0) == 0x5A4D and ($stub or $sec)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        (
+            $stub or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == ".petite" or
+                pe.sections[i].name == "petite"
+            )
+        )
 }
 
 rule Themida_packed {
@@ -115,9 +164,18 @@ rule Themida_packed {
     strings:
         $stub1 = { B8 00 00 00 00 60 0B C0 74 68 E8 00 00 00 00 }
         $stub2 = { 8B C5 8B D4 60 E8 00 00 00 00 5D 81 ED }
-        $sec = ".themida" ascii nocase
     condition:
-        uint16(0) == 0x5A4D and ($stub1 or $stub2 or $sec)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        (
+            $stub1 or
+            $stub2 or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name matches /^\.themida/i or
+                pe.sections[i].name == "Themida" or
+                pe.sections[i].name == ".winlic"
+            )
+        )
 }
 
 rule VMProtect_packed {
@@ -127,13 +185,19 @@ rule VMProtect_packed {
         packer = "VMProtect"
         confidence = "0.80"
     strings:
-        $sec0 = ".vmp0" ascii
-        $sec1 = ".vmp1" ascii
-        $sec2 = ".VMProtect" ascii nocase
         $stub = { 68 ?? ?? ?? ?? E8 01 00 00 00 C3 }
     condition:
         uint16(0) == 0x5A4D and
-        ($sec0 or $sec1 or $sec2 or $stub)
+        filesize < 20MB and
+        (
+            $stub or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == ".vmp0" or
+                pe.sections[i].name == ".vmp1" or
+                pe.sections[i].name == ".vmp2" or
+                pe.sections[i].name matches /^\.vmprotect/i
+            )
+        )
 }
 
 rule MEW_packed {
@@ -146,7 +210,9 @@ rule MEW_packed {
         $stub1 = { E9 ?? ?? ?? FF 00 00 00 02 00 00 00 0C 00 }
         $stub2 = { 50 BE ?? ?? ?? ?? 8D BE ?? ?? ?? FF 57 }
     condition:
-        uint16(0) == 0x5A4D and ($stub1 or $stub2)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        ($stub1 or $stub2)
 }
 
 rule Armadillo_packed {
@@ -156,10 +222,17 @@ rule Armadillo_packed {
         packer = "Armadillo"
         confidence = "0.80"
     strings:
-        $stub1 = { 55 8B EC 6A FF 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 58 }
         $stub2 = { 60 E8 00 00 00 00 5D 50 51 EB 0F B9 EB 0F B8 EB 07 }
     condition:
-        uint16(0) == 0x5A4D and ($stub1 or $stub2)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        (
+            $stub2 or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == ".arma" or
+                pe.sections[i].name == ".armd"
+            )
+        )
 }
 
 rule Enigma_packed {
@@ -170,10 +243,16 @@ rule Enigma_packed {
         confidence = "0.80"
     strings:
         $stub1 = { 60 E8 00 00 00 00 5D 83 ED 06 80 BD ?? ?? ?? ?? 01 }
-        $sec1 = ".enigma1" ascii
-        $sec2 = ".enigma2" ascii
     condition:
-        uint16(0) == 0x5A4D and ($stub1 or $sec1 or $sec2)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        (
+            $stub1 or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == ".enigma1" or
+                pe.sections[i].name == ".enigma2"
+            )
+        )
 }
 
 rule Obsidium_packed {
@@ -183,10 +262,17 @@ rule Obsidium_packed {
         packer = "Obsidium"
         confidence = "0.80"
     strings:
-        $stub1 = { EB 02 ?? ?? E8 ?? 00 00 00 }
         $stub2 = { EB 04 ?? ?? ?? ?? E8 29 00 00 00 }
     condition:
-        uint16(0) == 0x5A4D and ($stub1 or $stub2)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        (
+            $stub2 or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == ".obsidiu" or
+                pe.sections[i].name == "obsidium"
+            )
+        )
 }
 
 rule UPack_packed {
@@ -197,10 +283,17 @@ rule UPack_packed {
         confidence = "0.80"
     strings:
         $stub = { BE ?? ?? ?? ?? AD 8B F8 95 AD 91 F3 A5 AD }
-        $sec1 = ".Upack" ascii
-        $sec2 = ".ByDwing" ascii
     condition:
-        uint16(0) == 0x5A4D and ($stub or $sec1 or $sec2)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        (
+            $stub or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == ".Upack" or
+                pe.sections[i].name == ".ByDwing" or
+                pe.sections[i].name == "UPACK"
+            )
+        )
 }
 
 rule MoleBox_packed {
@@ -211,10 +304,17 @@ rule MoleBox_packed {
         confidence = "0.80"
     strings:
         $stub = { E8 00 00 00 00 60 E8 4F 00 00 00 }
-        $sec1 = ".mbox" ascii
-        $sec2 = ".mole" ascii
     condition:
-        uint16(0) == 0x5A4D and ($stub or $sec1 or $sec2)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        (
+            $stub or
+            for any i in (0 .. pe.number_of_sections - 1) : (
+                pe.sections[i].name == ".mbox" or
+                pe.sections[i].name == ".mole" or
+                pe.sections[i].name == ".mbx"
+            )
+        )
 }
 
 rule Generic_packed_pushad {
@@ -222,10 +322,12 @@ rule Generic_packed_pushad {
         author = "PackerScope"
         description = "Generic packer detection via PUSHAD+CALL $+0 stub"
         packer = "Generic"
-        confidence = "0.60"
+        confidence = "0.55"
     strings:
         $stub1 = { 60 E8 00 00 00 00 5D 81 ED }
         $stub2 = { 9C 60 E8 00 00 00 00 5D }
     condition:
-        uint16(0) == 0x5A4D and ($stub1 or $stub2)
+        uint16(0) == 0x5A4D and
+        filesize < 20MB and
+        ($stub1 or $stub2)
 }

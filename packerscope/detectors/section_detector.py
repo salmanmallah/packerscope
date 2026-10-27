@@ -53,6 +53,9 @@ class SectionDetector(BaseDetector):
     version: str = "1.0.0"
     priority: int = 20
 
+    def __init__(self, extra_section_signatures: dict[str, list[str]] | None = None) -> None:
+        self._extra_sigs = extra_section_signatures or {}
+
     def detect(self, ctx: PEContext) -> DetectionResult:
         """Analyze PE sections for packing indicators.
 
@@ -81,11 +84,36 @@ class SectionDetector(BaseDetector):
 
         section_names = [s.name.strip().rstrip("\x00") for s in sections]
 
+        # Merge known packer section names with configured extra signatures
+        known_section_map: dict[str, list[str]] = {
+            k: list(v) for k, v in SUSPICIOUS_SECTION_NAMES.items()
+        }
+        cfg = getattr(ctx, "config", None)
+        cfg_extra = getattr(cfg, "extra_section_signatures", None) if cfg is not None else None
+        for extra_source in (
+            cfg_extra if isinstance(cfg_extra, dict) else {},
+            self._extra_sigs,
+        ):
+            for packer_name, names in extra_source.items():
+                if packer_name in known_section_map:
+                    for n in names:
+                        if n not in known_section_map[packer_name]:
+                            known_section_map[packer_name].append(n)
+                else:
+                    known_section_map[packer_name] = list(names)
+
         # --- Check known packer section names ---
-        for packer_name, known_names in SUSPICIOUS_SECTION_NAMES.items():
+        for packer_name, known_names in known_section_map.items():
             matched = [n for n in section_names if n in known_names]
             if matched:
-                ptype = _PACKER_NAME_MAP.get(packer_name, PackerType.GENERIC_PACKED)
+                ptype = _PACKER_NAME_MAP.get(packer_name)
+                if ptype is None:
+                    for k, v in _PACKER_NAME_MAP.items():
+                        if k.lower() == packer_name.lower():
+                            ptype = v
+                            break
+                if ptype is None:
+                    ptype = PackerType.GENERIC_PACKED
                 packer_scores[ptype] = packer_scores.get(ptype, 0) + len(matched) * 10
                 is_packed = True
                 reasons.append(f"Packer section name(s) [{packer_name}]: {', '.join(matched)}")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "packerscope"
-version = "0.3.0"
+version = "0.4.0"
 description = "Automatic packer detection, classification, and unpacking framework for Windows PE files."
 readme = "README.md"
 license = "MIT"
@@ -42,15 +42,10 @@ dependencies = [
 
 [project.optional-dependencies]
 analysis = [
-    "lief>=0.15",
     "capstone>=5.0",
 ]
 yara = [
     "yara-python>=4.5",
-]
-dynamic = [
-    "frida>=16.5",
-    "qiling>=1.4",
 ]
 hashing = [
     "ppdeep>=20200723",
@@ -62,7 +57,7 @@ dev = [
     "ruff>=0.5",
 ]
 all = [
-    "packerscope[analysis,yara,dynamic,hashing]",
+    "packerscope[analysis,yara,hashing]",
 ]
 
 [project.scripts]

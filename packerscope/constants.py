@@ -79,21 +79,6 @@ SUSPICIOUS_API_SET: Final[frozenset[str]] = frozenset(SUSPICIOUS_APIS)
 """Frozen set variant for O(1) membership tests."""
 
 # ---------------------------------------------------------------------------
-# Entropy thresholds (Shannon entropy, 0.0 – 8.0 for byte data)
-# ---------------------------------------------------------------------------
-
-ENTROPY_THRESHOLDS: Final[dict[str, tuple[float, float]]] = {
-    "LOW": (0.0, 3.5),
-    "MEDIUM": (3.5, 5.5),
-    "HIGH": (5.5, 7.0),
-    "VERY_HIGH": (7.0, 8.0),
-}
-"""Section-level entropy classification ranges.
-
-Packed / encrypted sections typically fall in the HIGH or VERY_HIGH bands.
-"""
-
-# ---------------------------------------------------------------------------
 # Detection confidence thresholds
 # ---------------------------------------------------------------------------
 
@@ -105,27 +90,6 @@ CONFIDENCE_THRESHOLDS: Final[dict[str, tuple[float, float]]] = {
     "VERY_HIGH": (0.85, 1.0),
 }
 """Confidence-level classification for aggregate detection scores (0.0 – 1.0)."""
-
-# ---------------------------------------------------------------------------
-# Default heuristic feature weights
-# ---------------------------------------------------------------------------
-
-DEFAULT_HEURISTIC_WEIGHTS: Final[dict[str, float]] = {
-    "section_name_match": 0.25,
-    "high_entropy": 0.20,
-    "suspicious_imports": 0.15,
-    "ep_in_non_standard_section": 0.10,
-    "low_import_count": 0.08,
-    "writable_code_section": 0.07,
-    "section_size_mismatch": 0.05,
-    "no_debug_directory": 0.04,
-    "few_resources": 0.03,
-    "non_standard_image_base": 0.03,
-}
-"""Default weights applied when combining heuristic signals into an aggregate score.
-
-Weights should sum to 1.0.  Adjustable via configuration.
-"""
 
 # ---------------------------------------------------------------------------
 # File-processing limits

@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from packerscope.core.enums import ReportFormat
 from packerscope.core.interfaces import BaseReporter
-from packerscope.core.models import AnalysisReport
+from packerscope.reporting.display import sanitize_filename
 from packerscope.utils.logger import get_logger
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from packerscope.core.models import AnalysisReport
 
 logger = get_logger(__name__)
 
@@ -30,7 +35,7 @@ class JSONReporter(BaseReporter):
             Path to the generated JSON file.
         """
         output_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = Path(report.file_name).name.replace("/", "_").replace("\\", "_")
+        safe_name = sanitize_filename(report.file_name)
         filename = f"{safe_name}_{report.metadata.sha256[:12]}.json"
         output_path = output_dir / filename
 

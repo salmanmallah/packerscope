@@ -27,7 +27,15 @@ from rich.text import Text
 
 from packerscope import __author__, __email__, __version__
 from packerscope.config import Config
+from packerscope.exceptions import FileTooLargeError
 from packerscope.orchestrator import Orchestrator
+from packerscope.reporting.display import (
+    parse_report_formats,
+    print_batch_table,
+    print_file_info,
+    print_report_summary,
+    print_single_report,
+)
 
 __all__ = ["InteractiveShell"]
 
@@ -123,7 +131,7 @@ class InteractiveShell:
             if choice in valid:
                 console.print()
                 return choice
-            console.print(f"  [red]Invalid '{choice}'. Enter 1-5 or Q.[/red]")
+            console.print(Text(f"  Invalid '{choice}'. Enter 1-5 or Q.", style="red"))
 
     def _wizard_scan(self):
         console.print(Rule("[bold cyan]Scan Wizard[/bold cyan]"))
@@ -132,7 +140,7 @@ class InteractiveShell:
         )
         target = Path(target_str)
         if not target.exists():
-            console.print(f"  [red]Path not found: {target}[/red]\n")
+            console.print(Text(f"  Path not found: {target}\n", style="red"))
             return
         do_unpack = Confirm.ask(
             "[cyan]Attempt unpacking if packed?[/cyan]", default=False, console=console
@@ -144,15 +152,7 @@ class InteractiveShell:
         if output_dir:
             cfg.output_dir = output_dir
         if fmt_list:
-            from packerscope.core.enums import ReportFormat
-
-            fmt_map = {
-                "json": ReportFormat.JSON,
-                "csv": ReportFormat.CSV,
-                "md": ReportFormat.MARKDOWN,
-                "html": ReportFormat.HTML,
-            }
-            cfg.report_formats = [fmt_map[f] for f in fmt_list if f in fmt_map]
+            cfg.report_formats = parse_report_formats(fmt_list)
         orch = Orchestrator(cfg)
         console.print()
         if target.is_file():
@@ -166,7 +166,7 @@ class InteractiveShell:
         dir_str = Prompt.ask("[cyan]Directory path[/cyan]", console=console).strip().strip('"')
         directory = Path(dir_str)
         if not directory.is_dir():
-            console.print(f"  [red]Not a valid directory: {directory}[/red]\n")
+            console.print(Text(f"  Not a valid directory: {directory}\n", style="red"))
             return
         workers = IntPrompt.ask(
             "[cyan]Number of worker threads (1-16)[/cyan]",
@@ -188,22 +188,14 @@ class InteractiveShell:
         if output_dir:
             cfg.output_dir = output_dir
         if fmt_list:
-            from packerscope.core.enums import ReportFormat
-
-            fmt_map = {
-                "json": ReportFormat.JSON,
-                "csv": ReportFormat.CSV,
-                "md": ReportFormat.MARKDOWN,
-                "html": ReportFormat.HTML,
-            }
-            cfg.report_formats = [fmt_map[f] for f in fmt_list if f in fmt_map]
+            cfg.report_formats = parse_report_formats(fmt_list)
         from packerscope.utils.logger import setup_logging
 
         setup_logging(level="WARNING")
         extensions = {".exe", ".dll", ".sys", ".drv", ".ocx", ".scr"}
         pe_files = sorted(f for ext in extensions for f in directory.rglob(f"*{ext}"))
         if not pe_files:
-            console.print(f"  [yellow]No PE files found in {directory}[/yellow]\n")
+            console.print(Text(f"  No PE files found in {directory}\n", style="yellow"))
             return
         console.print(f"\n  [cyan]Found {len(pe_files)} PE file(s) to analyze[/cyan]\n")
         orch = Orchestrator(cfg)
@@ -218,53 +210,14 @@ class InteractiveShell:
         file_str = Prompt.ask("[cyan]PE file path[/cyan]", console=console).strip().strip('"')
         file_path = Path(file_str)
         if not file_path.is_file():
-            console.print(f"  [red]File not found: {file_path}[/red]\n")
+            console.print(Text(f"  File not found: {file_path}\n", style="red"))
             return
-        from packerscope.context import PEContext
-        from packerscope.utils.entropy import calculate_entropy
 
-        with PEContext(file_path) as pctx:
-            pctx.initialize()
-            console.print(
-                Panel(f"[bold cyan]{file_path.name}[/bold cyan]", subtitle=str(file_path))
-            )
-            if pctx.metadata:
-                m = pctx.metadata
-                t = Table(title="File Metadata")
-                t.add_column("Property", style="cyan")
-                t.add_column("Value")
-                t.add_row("Size", f"{m.file_size:,} bytes  ({m.file_size / 1024 / 1024:.2f} MB)")
-                t.add_row("MD5", m.md5)
-                t.add_row("SHA256", m.sha256)
-                t.add_row("Imphash", m.imphash or "N/A")
-                t.add_row("Machine", m.machine_type)
-                console.print(t)
-            if pctx.pe and pctx.pe.is_valid:
-                sec_table = Table(title="Sections")
-                sec_table.add_column("Name")
-                sec_table.add_column("VSize", justify="right")
-                sec_table.add_column("RawSize", justify="right")
-                sec_table.add_column("Entropy", justify="right")
-                sec_table.add_column("Flags")
-                for sec in pctx.pe.sections:
-                    data = sec.data if sec.data else b""
-                    ent = round(calculate_entropy(data), 4) if data else 0.0
-                    chars = sec.characteristics
-                    fp = []
-                    if chars & 0x20000000:
-                        fp.append("X")
-                    if chars & 0x40000000:
-                        fp.append("R")
-                    if chars & 0x80000000:
-                        fp.append("W")
-                    sec_table.add_row(
-                        sec.name,
-                        f"{sec.virtual_size:,}",
-                        f"{sec.raw_size:,}",
-                        f"{ent:.4f}",
-                        "/".join(fp) or "-",
-                    )
-                console.print(sec_table)
+        try:
+            print_file_info(console, file_path, self._config.max_file_size)
+        except FileTooLargeError as exc:
+            console.print(Text(f"  Error: {exc}", style="red"))
+
         console.print()
         self._ask_continue()
 
@@ -279,7 +232,7 @@ class InteractiveShell:
                 "1", "Max file size", f"{self._config.max_file_size / 1024 / 1024:.0f} MB"
             )
             cfg_table.add_row("2", "Max workers", str(self._config.max_workers))
-            cfg_table.add_row("3", "Output directory", str(self._config.output_dir))
+            cfg_table.add_row("3", "Output directory", Text(str(self._config.output_dir)))
             cfg_table.add_row(
                 "4", "Enable unpacking", "Yes" if self._config.enable_unpack else "No"
             )
@@ -311,13 +264,13 @@ class InteractiveShell:
                     console=console,
                 )
                 self._config.output_dir = Path(d)
-                console.print(f"  [green]Set to {d}[/green]\n")
+                console.print(Text(f"  Set to {d}\n", style="green"))
             elif choice == "4":
                 self._config.enable_unpack = not self._config.enable_unpack
                 state = "enabled" if self._config.enable_unpack else "disabled"
                 console.print(f"  [green]Unpacking {state}[/green]\n")
             else:
-                console.print(f"  [red]Invalid '{choice}'[/red]\n")
+                console.print(Text(f"  Invalid '{choice}'\n", style="red"))
 
     def _show_history(self):
         console.print(Rule("[bold cyan]Session History[/bold cyan]"))
@@ -344,12 +297,15 @@ class InteractiveShell:
 
         setup_logging(level="WARNING")
         try:
-            with console.status(f"[cyan]Analyzing {file_path.name}...[/cyan]"):
+            with console.status(Text(f"Analyzing {file_path.name}...", style="cyan")):
                 report = orch.analyze(file_path)
             self._print_single_report(report)
             self._update_stats([report])
         except Exception as exc:
-            console.print(f"  [yellow]SKIPPED[/yellow] - {exc}\n")
+            msg = Text("  ")
+            msg.append("SKIPPED", style="yellow")
+            msg.append(f" - {exc}\n")
+            console.print(msg)
             self._stats.files_skipped += 1
 
     def _run_directory(self, orch, dir_path):
@@ -359,7 +315,7 @@ class InteractiveShell:
         extensions = {".exe", ".dll", ".sys", ".drv", ".ocx", ".scr"}
         pe_files = sorted(f for ext in extensions for f in dir_path.rglob(f"*{ext}"))
         if not pe_files:
-            console.print(f"  [yellow]No PE files found in {dir_path}[/yellow]\n")
+            console.print(Text(f"  No PE files found in {dir_path}\n", style="yellow"))
             return
         console.print(f"  [cyan]Found {len(pe_files)} PE file(s)[/cyan]\n")
         orch.initialize()
@@ -374,62 +330,13 @@ class InteractiveShell:
         console.print()
 
     def _print_single_report(self, report):
-        v = report.verdict
-        color = "red" if v.is_packed else "green"
-        status = "PACKED" if v.is_packed else "NOT PACKED"
-        console.print(
-            Panel(
-                Text.from_markup(f"[bold {color}]{status}[/bold {color}]"),
-                title=f"[bold]{report.file_name}[/bold]",
-                subtitle=f"Confidence: {v.confidence:.1%} ({v.confidence_level.value})",
-                border_style=color,
-            )
-        )
-        if v.is_packed:
-            console.print(f"  Packer : [yellow bold]{v.packer.value}[/yellow bold]")
-        if v.reasons:
-            console.print("\n  [bold]Detection Reasons:[/bold]")
-            for r in v.reasons[:8]:
-                console.print(f"    - {r}")
-        console.print(f"\n  MD5    : [dim]{report.metadata.md5}[/dim]")
-        console.print(f"  SHA256 : [dim]{report.metadata.sha256}[/dim]")
-        console.print(f"  Size   : {report.metadata.file_size:,} bytes")
-        console.print(f"  Time   : {report.analysis_duration_seconds:.3f}s")
-        console.print()
+        print_single_report(console, report, detailed_labels=True)
 
     def _print_summary_line(self, report):
-        v = report.verdict
-        status = "[red]PACKED[/red]" if v.is_packed else "[green]CLEAN[/green]"
-        packer = f" [{v.packer.value}]" if v.is_packed else ""
-        console.print(
-            f"  {report.file_name:40s} {status}{packer} "
-            f"({v.confidence:.0%}) {report.analysis_duration_seconds:.2f}s"
-        )
+        print_report_summary(console, report)
 
     def _print_batch_table(self, reports, total):
-        table = Table(title="Batch Analysis Results", show_lines=True)
-        table.add_column("File", style="cyan")
-        table.add_column("Packed", justify="center")
-        table.add_column("Packer", style="yellow")
-        table.add_column("Confidence")
-        table.add_column("Duration")
-        for r in reports:
-            packed_str = "[red]YES[/red]" if r.verdict.is_packed else "[green]NO[/green]"
-            table.add_row(
-                r.file_name,
-                packed_str,
-                r.verdict.packer.value,
-                f"{r.verdict.confidence:.1%}",
-                f"{r.analysis_duration_seconds:.2f}s",
-            )
-        console.print(table)
-        packed_count = sum(1 for r in reports if r.verdict.is_packed)
-        summary = f"\n[bold]Summary:[/bold] {packed_count}/{len(reports)} files packed"
-        if len(reports) < total:
-            skipped = total - len(reports)
-            summary += f" [yellow]({skipped} skipped)[/yellow]"
-        console.print(summary)
-        console.print()
+        print_batch_table(console, reports, total_files=total)
 
     def _update_stats(self, reports, skipped=0):
         self._stats.files_scanned += len(reports)
@@ -438,7 +345,7 @@ class InteractiveShell:
             if r.verdict.is_packed:
                 self._stats.files_packed += 1
                 packer = r.verdict.packer.value
-                if packer not in ("unknown", "none"):
+                if packer not in ("unknown", "none", "invalid"):
                     self._stats.packers_found.append(packer)
 
     def _ask_output_dir(self):

@@ -120,6 +120,9 @@ class PackerType(StrEnum):
     UNKNOWN = auto()
     """Analysis was inconclusive — could not determine packing status."""
 
+    INVALID = auto()
+    """File could not be parsed as a valid PE image."""
+
     NONE = auto()
     """File is not packed."""
 
@@ -248,32 +251,35 @@ class EntropyClass(StrEnum):
     ==================  ==================
     Entropy range        Class
     ==================  ==================
-    ``[0.0, 3.5)``       LOW
-    ``[3.5, 6.0)``       MEDIUM
-    ``[6.0, 7.2)``       HIGH
+    ``[0.0, 4.0)``       LOW
+    ``[4.0, 6.5)``       MEDIUM
+    ``[6.5, 7.2)``       HIGH
     ``[7.2, 8.0]``       VERY_HIGH
     ==================  ==================
     """
 
     LOW = auto()
-    """Low entropy (< 3.5) — likely plaintext, zero-padded, or sparse data."""
+    """Low entropy (< 4.0) — likely plaintext, zero-padded, or sparse data."""
 
     MEDIUM = auto()
-    """Medium entropy (3.5–6.0) — typical compiled code or structured data."""
+    """Medium entropy (4.0–6.5) — typical compiled code or structured data."""
 
     HIGH = auto()
-    """High entropy (6.0–7.2) — possibly compressed or lightly encrypted."""
+    """High entropy (6.5–7.2) — possibly compressed or lightly encrypted."""
 
     VERY_HIGH = auto()
     """Very high entropy (≥ 7.2) — strongly suggests compression / encryption."""
 
     @classmethod
-    def from_value(cls, entropy: float) -> EntropyClass:
+    def from_value(cls, entropy: float, thresholds: object | None = None) -> EntropyClass:
         """Classify a raw Shannon-entropy measurement.
 
         Args:
             entropy: A floating-point Shannon entropy value in
                 the range ``[0.0, 8.0]``.
+            thresholds: Optional ``EntropyThresholds`` instance overriding
+                the default band boundaries (``low_max=4.0``,
+                ``medium_max=6.5``, ``high_max=7.2``).
 
         Returns:
             The :class:`EntropyClass` tier for *entropy*.
@@ -288,11 +294,15 @@ class EntropyClass(StrEnum):
         if not 0.0 <= entropy <= 8.0:
             raise ValueError(f"Shannon entropy must be in [0.0, 8.0], got {entropy!r}")
 
-        if entropy < 3.5:
+        low_max = getattr(thresholds, "low_max", 4.0) if thresholds is not None else 4.0
+        medium_max = getattr(thresholds, "medium_max", 6.5) if thresholds is not None else 6.5
+        high_max = getattr(thresholds, "high_max", 7.2) if thresholds is not None else 7.2
+
+        if entropy < low_max:
             return cls.LOW
-        if entropy < 6.0:
+        if entropy < medium_max:
             return cls.MEDIUM
-        if entropy < 7.2:
+        if entropy < high_max:
             return cls.HIGH
         return cls.VERY_HIGH
 

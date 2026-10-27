@@ -10,44 +10,23 @@ from click.testing import CliRunner
 from packerscope.cli import main
 from packerscope.config import Config
 from packerscope.orchestrator import Orchestrator
+from tests.helpers.pe_builder import build_minimal_pe
 
 
 @pytest.fixture
-def mock_pe_file(tmp_path):
-    """Create a dummy file that passes pefile's very basic structure checks."""
-    # This is a tiny, valid-enough DOS header to satisfy pefile
-    # MZ... \x00\x00\x00\x00\x00\x00\x00\x00... PE\0\0
-    pe_data = (
-        b"MZ"
-        + b"\x00" * 58
-        + b"\x40\x00\x00\x00"  # offset to PE
-        + b"\x00" * 4
-        + b"PE\x00\x00"  # PE signature
-        + b"\x4c\x01"  # Machine (x86)
-        + b"\x01\x00"  # Number of sections
-        + b"\x00" * 12
-        + b"\xe0\x00"  # Size of optional header
-        + b"\x02\x01"  # Characteristics
-        + b"\x0b\x01"  # Magic (PE32)
-        + b"\x00" * 224  # Rest of optional header
-        + b".text\x00\x00\x00"  # Section name
-        + b"\x00\x10\x00\x00"  # Virtual Size
-        + b"\x00\x10\x00\x00"  # Virtual Address
-        + b"\x00\x10\x00\x00"  # Size of raw data
-        + b"\x00\x02\x00\x00"  # Pointer to raw data
-        + b"\x00" * 12
-        + b"\x20\x00\x00\x60"  # Characteristics (RX)
-        + b"\x00" * 4096  # Section data (empty/0-entropy)
-    )
-    test_file = tmp_path / "dummy.exe"
-    test_file.write_bytes(pe_data)
+def mock_pe_file(tmp_path: Path) -> Path:
+    """Create a structurally valid minimal PE file on disk."""
+    sample_dir = tmp_path / "samples"
+    sample_dir.mkdir(parents=True, exist_ok=True)
+    test_file = sample_dir / "dummy.exe"
+    test_file.write_bytes(build_minimal_pe())
     return test_file
 
 
 class TestCLI:
     """Integration tests for the CLI."""
 
-    def test_info_command(self, mock_pe_file):
+    def test_info_command(self, mock_pe_file: Path):
         runner = CliRunner()
         result = runner.invoke(main, ["info", str(mock_pe_file)])
         assert result.exit_code == 0
@@ -55,7 +34,7 @@ class TestCLI:
         assert "MD5" in result.output
         assert "Size" in result.output
 
-    def test_scan_command(self, mock_pe_file, tmp_path):
+    def test_scan_command(self, mock_pe_file: Path, tmp_path: Path):
         runner = CliRunner()
         out_dir = tmp_path / "reports"
         out_dir.mkdir()
@@ -63,9 +42,13 @@ class TestCLI:
         assert result.exit_code == 0
         assert "NOT PACKED" in result.output
 
-    def test_batch_command(self, mock_pe_file, tmp_path):
+    def test_batch_command(self, mock_pe_file: Path, tmp_path: Path):
         runner = CliRunner()
-        result = runner.invoke(main, ["batch", str(mock_pe_file.parent)])
+        batch_out = tmp_path / "batch_out"
+        result = runner.invoke(
+            main,
+            ["batch", str(mock_pe_file.parent), "--output", str(batch_out)],
+        )
         assert result.exit_code == 0
         assert "Batch Analysis Results" in result.output
         assert "dummy.exe" in result.output
@@ -74,9 +57,8 @@ class TestCLI:
 class TestOrchestrator:
     """Integration tests for the Orchestrator."""
 
-    def test_pipeline_execution(self, mock_pe_file, tmp_path):
-        config = Config(output_dir=tmp_path)
-        config.report_formats = []  # Don't generate reports for tests
+    def test_pipeline_execution(self, mock_pe_file: Path, tmp_path: Path):
+        config = Config(output_dir=tmp_path, report_formats=[])
         orch = Orchestrator(config)
         orch.initialize()
 

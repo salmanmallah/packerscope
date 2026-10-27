@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import csv
-from pathlib import Path
+import threading
+from typing import TYPE_CHECKING
 
 from packerscope.core.enums import ReportFormat
 from packerscope.core.interfaces import BaseReporter
-from packerscope.core.models import AnalysisReport
 from packerscope.utils.logger import get_logger
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from packerscope.core.models import AnalysisReport
+
 logger = get_logger(__name__)
+
+_lock = threading.Lock()
 
 _CSV_HEADERS = [
     "file_name",
@@ -32,6 +39,13 @@ _CSV_HEADERS = [
     "unpack_strategy",
     "analysis_duration_seconds",
 ]
+
+
+def _safe(value: object) -> object:
+    """Guard against spreadsheet formula injection in CSV cell values."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
 
 
 class CSVReporter(BaseReporter):
@@ -56,11 +70,7 @@ class CSVReporter(BaseReporter):
         Returns:
             Path to the CSV file.
         """
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / "packerscope_results.csv"
-        write_header = not output_path.exists()
-
-        row = {
+        raw_row = {
             "file_name": report.file_name,
             "file_path": report.file_path,
             "md5": report.metadata.md5,
@@ -82,12 +92,18 @@ class CSVReporter(BaseReporter):
             "unpack_strategy": (report.unpack_result.strategy_used if report.unpack_result else ""),
             "analysis_duration_seconds": round(report.analysis_duration_seconds, 3),
         }
+        row = {k: _safe(v) for k, v in raw_row.items()}
 
-        with open(output_path, "a", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=_CSV_HEADERS)
-            if write_header:
-                writer.writeheader()
-            writer.writerow(row)
+        with _lock:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            output_path = output_dir / "packerscope_results.csv"
+            write_header = not output_path.exists()
+
+            with open(output_path, "a", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=_CSV_HEADERS)
+                if write_header:
+                    writer.writeheader()
+                writer.writerow(row)
 
         logger.info("csv_report_updated", path=str(output_path))
         return output_path

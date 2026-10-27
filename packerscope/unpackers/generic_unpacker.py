@@ -46,7 +46,7 @@ class GenericStaticUnpacker(BaseUnpacker):
     ]
     priority: int = 50
 
-    def unpack(self, ctx: PEContext, output_path: Path) -> UnpackResult:
+    def unpack(self, ctx: PEContext, output_path: Path, timeout: int = 60) -> UnpackResult:
         """Attempt generic static unpacking.
 
         This is a best-effort unpacker. For many packers, dynamic
@@ -55,6 +55,7 @@ class GenericStaticUnpacker(BaseUnpacker):
         Args:
             ctx: Analysis context.
             output_path: Where to write the unpacked file.
+            timeout: Timeout in seconds (accepted for interface compatibility).
 
         Returns:
             UnpackResult indicating success or failure.
@@ -76,24 +77,34 @@ class GenericStaticUnpacker(BaseUnpacker):
             if overlay_data and len(overlay_data) > 64:
                 # Check if overlay starts with MZ header
                 if overlay_data[:2] == b"MZ":
-                    try:
-                        output_path.write_bytes(overlay_data)
-                        logger.info("overlay_extraction_success", size=len(overlay_data))
-                        return UnpackResult(
-                            success=True,
-                            strategy_used=UnpackStrategy.STATIC_DECOMPRESS.value,
-                            unpacked_path=str(output_path),
-                            duration_seconds=time.monotonic() - start,
-                            unpacker_name=self.name,
+                    if self._validate_extracted_pe(overlay_data, output_path):
+                        try:
+                            output_path.write_bytes(overlay_data)
+                            logger.info("overlay_extraction_success", size=len(overlay_data))
+                            return UnpackResult(
+                                success=True,
+                                strategy_used=UnpackStrategy.STATIC_DECOMPRESS.value,
+                                unpacked_path=str(output_path),
+                                duration_seconds=time.monotonic() - start,
+                                unpacker_name=self.name,
+                            )
+                        except OSError as e:
+                            logger.warning("overlay_write_failed", error=str(e))
+                    else:
+                        logger.warning(
+                            "overlay_pe_validation_failed",
+                            reason="Overlay starts with MZ but is not a valid PE",
                         )
-                    except OSError as e:
-                        logger.warning("overlay_write_failed", error=str(e))
 
                 # Try decompressing overlay with common algorithms (capped at 32 MB)
                 for algo_name, decompress_fn in self._decompressors():
                     try:
                         decompressed = decompress_fn(overlay_data)
-                        if decompressed and decompressed[:2] == b"MZ":
+                        if (
+                            decompressed
+                            and decompressed[:2] == b"MZ"
+                            and self._validate_extracted_pe(decompressed, output_path)
+                        ):
                             output_path.write_bytes(decompressed)
                             logger.info(
                                 "overlay_decompress_success",
@@ -122,6 +133,27 @@ class GenericStaticUnpacker(BaseUnpacker):
             duration_seconds=time.monotonic() - start,
             unpacker_name=self.name,
         )
+
+    @staticmethod
+    def _validate_extracted_pe(data: bytes, path: Path) -> bool:
+        """Validate that extracted bytes represent a valid PE with sections and valid magic."""
+        from packerscope.utils.pe_parser import PEParser
+
+        parser = PEParser(path, raw_data=data)
+        try:
+            parser.load()
+            if not parser.is_valid:
+                return False
+            if len(parser.sections) < 1:
+                return False
+            if parser.pe is None or not hasattr(parser.pe, "OPTIONAL_HEADER"):
+                return False
+            magic = getattr(parser.pe.OPTIONAL_HEADER, "Magic", None)
+            return magic in (0x10B, 0x20B)
+        except Exception:
+            return False
+        finally:
+            parser.close()
 
     @staticmethod
     def _decompressors():

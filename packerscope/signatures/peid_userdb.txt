@@ -142,10 +142,6 @@ ep_only = true
 
 ; === Armadillo Signatures ===
 
-[Armadillo v1.xx - v2.xx]
-signature = 55 8B EC 6A FF 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 58
-ep_only = true
-
 [Armadillo v4.x - v5.x]
 signature = 60 E8 00 00 00 00 5D 50 51 EB 0F B9 EB 0F B8 EB 07 B9 EB 0F 90 EB 08 FD EB 0B F2 EB F5 EB F6
 ep_only = true
@@ -156,15 +152,7 @@ ep_only = true
 signature = 60 E8 00 00 00 00 5D 83 ED 06 80 BD ?? ?? ?? ?? 01
 ep_only = true
 
-[Enigma Protector v3.x - v4.x]
-signature = 55 8B EC 83 C4 F0 B8 00 10 40 00 E8 01 00 00 00
-ep_only = true
-
 ; === Obsidium Signatures ===
-
-[Obsidium v1.x]
-signature = EB 02 ?? ?? E8 ?? 00 00 00
-ep_only = true
 
 [Obsidium v1.3.x]
 signature = EB 04 ?? ?? ?? ?? E8 29 00 00 00
@@ -172,7 +160,7 @@ ep_only = true
 
 ; === UPack Signatures ===
 
-[UPack v0.39 Final]
+[UPack/WinUpack v0.39]
 signature = BE ?? ?? ?? ?? AD 8B F8 95 AD 91 F3 A5 AD
 ep_only = true
 
@@ -188,12 +176,6 @@ ep_only = true
 
 [MoleBox v2.3 - v2.6]
 signature = E8 B8 00 00 00 2D ?? ?? 40 00 50 60 E8 03 00 00 00
-ep_only = true
-
-; === WinUpack Signatures ===
-
-[WinUpack v0.39]
-signature = BE ?? ?? ?? ?? AD 8B F8 95 AD 91 F3 A5 AD
 ep_only = true
 
 ; === Generic Packer Signatures ===

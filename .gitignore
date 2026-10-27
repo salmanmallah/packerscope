@@ -70,4 +70,5 @@ logs/
 
 # Internal / analysis files
 project_analysis.md
-prompt.txt
+packerscope-0.4.0-fix-plan.md
+/prompt.txt

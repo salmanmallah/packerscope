@@ -1,7 +1,6 @@
 """UPX unpacker for PackerScope.
 
 Invokes the native ``upx -d`` command to decompress UPX-packed executables.
-Falls back to manual section decompression if the UPX binary is unavailable.
 """
 
 from __future__ import annotations
@@ -34,9 +33,37 @@ class UPXUnpacker(BaseUnpacker):
     supported_packers: list[PackerType] = [PackerType.UPX]
     priority: int = 10
 
+    def __init__(self, upx_path: Path | None = None) -> None:
+        self._upx_path_override: Path | None = Path(upx_path) if upx_path is not None else None
+
+    def resolve_executable(self) -> str | None:
+        """Resolve the UPX executable to a verified absolute path.
+
+        Never returns a bare command name or a relative path.
+        """
+        if self._upx_path_override is not None:
+            p = Path(self._upx_path_override)
+            return str(p) if p.is_absolute() and p.is_file() else None
+        w = shutil.which("upx")
+        if not w:
+            return None
+        w_path = Path(w)
+        # Reject relative paths or CWD-resolved hits from shutil.which
+        if not w_path.is_absolute():
+            return None
+        resolved = w_path.resolve()
+        if not resolved.is_absolute():
+            return None
+        try:
+            if resolved.parent == Path.cwd().resolve():
+                return None
+        except Exception:
+            pass
+        return str(resolved)
+
     def is_available(self) -> bool:
-        """Check if the ``upx`` binary is on PATH."""
-        return shutil.which("upx") is not None
+        """Check if a verified ``upx`` binary is available."""
+        return self.resolve_executable() is not None
 
     def unpack(self, ctx: PEContext, output_path: Path, timeout: int = 60) -> UnpackResult:
         """Unpack using ``upx -d``.
@@ -51,7 +78,8 @@ class UPXUnpacker(BaseUnpacker):
         """
         start = time.monotonic()
 
-        if not self.is_available():
+        exe = self.resolve_executable()
+        if not self.is_available() or exe is None:
             return UnpackResult(
                 success=False,
                 strategy_used=UnpackStrategy.NATIVE_TOOL.value,
@@ -63,7 +91,7 @@ class UPXUnpacker(BaseUnpacker):
         # Run UPX decompression directly to output_path
         try:
             result = subprocess.run(
-                ["upx", "-d", "-o", str(output_path), "--force", str(ctx.file_path)],
+                [exe, "-d", "-o", str(output_path), "--force", str(ctx.file_path)],
                 capture_output=True,
                 text=True,
                 timeout=timeout,

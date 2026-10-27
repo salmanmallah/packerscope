@@ -49,6 +49,18 @@ class Orchestrator:
             if self._initialized:
                 return
             self._config.ensure_directories()
+            if self._config.extra_section_signatures:
+                from packerscope.constants import SECTION_TO_PACKERS, SUSPICIOUS_SECTION_NAMES
+
+                added = 0
+                for packer_name, sec_list in self._config.extra_section_signatures.items():
+                    existing = SUSPICIOUS_SECTION_NAMES.setdefault(packer_name, [])
+                    for sec_name in sec_list:
+                        if sec_name not in existing:
+                            existing.append(sec_name)
+                            added += 1
+                        SECTION_TO_PACKERS.setdefault(sec_name, set()).add(packer_name)
+                logger.info("extra_section_signatures_merged", count=added)
             self._plugin_manager.discover_plugins()
             self._initialized = True
             logger.info("orchestrator_initialized")
@@ -85,15 +97,26 @@ class Orchestrator:
             )
 
         # Create context
-        with PEContext(file_path) as ctx:
+        with PEContext(file_path, config=self._config) as ctx:
             # Phase 1: Initialize — load PE, compute hashes
             pe_valid = ctx.initialize()
 
             if not pe_valid:
                 logger.warning("invalid_pe", file=str(file_path), errors=ctx.errors)
-                # Still generate a report with the errors
+                reasons = [
+                    err if err.startswith("PE parse failed:") else f"PE parse failed: {err}"
+                    for err in ctx.errors
+                ][:5] or ["PE parse failed: invalid PE format"]
+                ctx.verdict = PackerVerdict(
+                    is_packed=False,
+                    packer=PackerType.INVALID,
+                    confidence=0.0,
+                    confidence_level=ConfidenceLevel.NONE,
+                    reasons=reasons,
+                )
                 report = ctx.build_report()
                 report.analysis_duration_seconds = time.monotonic() - start
+                self._generate_reports(report)
                 return report
 
             # Phase 2: Detection pipeline
@@ -226,12 +249,18 @@ class Orchestrator:
 
         output_dir = self._config.output_dir / "unpacked"
         output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / f"{ctx.file_path.stem}_unpacked{ctx.file_path.suffix}"
+        sha_prefix = ctx.metadata.sha256[:8] if ctx.metadata and ctx.metadata.sha256 else "00000000"
+        output_path = (
+            output_dir / f"{ctx.file_path.stem}_{sha_prefix}_unpacked{ctx.file_path.suffix}"
+        )
 
         for unpacker in unpackers:
             try:
                 logger.info("unpacking_attempt", unpacker=unpacker.name, packer=packer.value)
-                result = unpacker.unpack(ctx, output_path)
+                try:
+                    result = unpacker.unpack(ctx, output_path, timeout=self._config.unpack_timeout)
+                except TypeError:
+                    result = unpacker.unpack(ctx, output_path)
                 ctx.unpack_result = result
 
                 if result.success:

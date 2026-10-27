@@ -7,12 +7,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from packerscope.config import Config
 from packerscope.context import PEContext
-from packerscope.core.enums import PackerType, UnpackStrategy
-from packerscope.core.models import UnpackResult
+from packerscope.core.enums import ConfidenceLevel, PackerType, UnpackStrategy
+from packerscope.core.models import PackerVerdict, UnpackResult
+from packerscope.orchestrator import Orchestrator
 from packerscope.unpackers.dynamic_unpacker import DynamicUnpacker
 from packerscope.unpackers.generic_unpacker import GenericStaticUnpacker
 from packerscope.unpackers.upx_unpacker import UPXUnpacker
+from tests.helpers.pe_builder import build_minimal_pe
 
 
 class TestUnpackers:
@@ -22,7 +25,7 @@ class TestUnpackers:
         """Verify UPXUnpacker gracefully fails when UPX is not installed."""
         unpacker = UPXUnpacker()
         sample = tmp_path / "sample.exe"
-        sample.write_bytes(b"MZ" + b"\x00" * 100)
+        sample.write_bytes(build_minimal_pe())
         output = tmp_path / "unpacked.exe"
 
         with patch.object(unpacker, "is_available", return_value=False):
@@ -33,24 +36,29 @@ class TestUnpackers:
 
     @patch("subprocess.run")
     def test_upx_unpacker_success(self, mock_run, tmp_path: Path):
-        """Verify UPXUnpacker handles successful UPX process return."""
+        """H1: Verify UPXUnpacker uses absolute executable path and handles success."""
         mock_proc = MagicMock()
         mock_proc.returncode = 0
         mock_proc.stdout = "Unpacked 1 file."
         mock_proc.stderr = ""
         mock_run.return_value = mock_proc
 
-        unpacker = UPXUnpacker()
+        fake_upx = tmp_path / "upx.exe"
+        fake_upx.write_bytes(b"MZ")
+        unpacker = UPXUnpacker(upx_path=fake_upx)
         sample = tmp_path / "sample.exe"
-        sample.write_bytes(b"MZ" + b"\x00" * 100)
+        sample.write_bytes(build_minimal_pe())
         output = tmp_path / "unpacked.exe"
 
-        with patch.object(unpacker, "is_available", return_value=True):
-            with PEContext(sample) as ctx:
-                result = unpacker.unpack(ctx, output)
-                assert result.success
-                assert result.strategy_used == UnpackStrategy.NATIVE_TOOL.value
-                assert result.unpacked_path == str(output)
+        with PEContext(sample) as ctx:
+            result = unpacker.unpack(ctx, output, timeout=42)
+            assert result.success
+            assert result.strategy_used == UnpackStrategy.NATIVE_TOOL.value
+            assert result.unpacked_path == str(output)
+            argv0 = mock_run.call_args[0][0][0]
+            assert Path(argv0).is_absolute()
+            assert argv0 != "upx"
+            assert mock_run.call_args.kwargs["timeout"] == 42
 
     @patch("subprocess.run")
     def test_upx_unpacker_failure(self, mock_run, tmp_path: Path):
@@ -61,16 +69,97 @@ class TestUnpackers:
         mock_proc.stderr = "CantUnpackException: not packed by UPX"
         mock_run.return_value = mock_proc
 
-        unpacker = UPXUnpacker()
+        fake_upx = tmp_path / "upx.exe"
+        fake_upx.write_bytes(b"MZ")
+        unpacker = UPXUnpacker(upx_path=fake_upx)
         sample = tmp_path / "sample.exe"
-        sample.write_bytes(b"MZ" + b"\x00" * 100)
+        sample.write_bytes(build_minimal_pe())
         output = tmp_path / "unpacked.exe"
 
-        with patch.object(unpacker, "is_available", return_value=True):
-            with PEContext(sample) as ctx:
-                result = unpacker.unpack(ctx, output)
-                assert not result.success
-                assert "CantUnpackException" in result.error_message
+        with PEContext(sample) as ctx:
+            result = unpacker.unpack(ctx, output)
+            assert not result.success
+            assert "CantUnpackException" in result.error_message
+
+    def test_upx_rejects_cwd_binary_from_which(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """H1: shutil.which resolving inside Path.cwd() is rejected for CWD-hijack safety."""
+        monkeypatch.chdir(tmp_path)
+        cwd_upx = tmp_path / "upx.exe"
+        cwd_upx.write_bytes(b"MZ")
+
+        unpacker = UPXUnpacker()
+        with patch("shutil.which", return_value=str(cwd_upx)):
+            assert unpacker.resolve_executable() is None
+            assert unpacker.is_available() is False
+
+    @patch("subprocess.run")
+    def test_orchestrator_passes_unpack_timeout_to_upx(self, mock_run, tmp_path: Path):
+        """M9: Config.unpack_timeout is forwarded to UPX subprocess.run(timeout=...)."""
+        mock_proc = MagicMock()
+        mock_proc.returncode = 0
+        mock_proc.stdout = "Unpacked 1 file."
+        mock_proc.stderr = ""
+        mock_run.return_value = mock_proc
+
+        fake_upx = tmp_path / "upx.exe"
+        fake_upx.write_bytes(b"MZ")
+        sample = tmp_path / "sample.exe"
+        sample.write_bytes(build_minimal_pe())
+
+        cfg = Config(
+            output_dir=tmp_path,
+            upx_path=fake_upx,
+            unpack_timeout=42,
+            enable_unpack=True,
+            enable_verification=False,
+            report_formats=[],
+        )
+        orch = Orchestrator(cfg)
+        orch.initialize()
+
+        with PEContext(sample, config=cfg) as ctx:
+            assert ctx.initialize() is True
+            ctx.verdict = PackerVerdict(
+                is_packed=True,
+                packer=PackerType.UPX,
+                confidence=0.95,
+                confidence_level=ConfidenceLevel.VERY_HIGH,
+            )
+            orch._run_unpacking(ctx)
+            assert mock_run.called
+            assert mock_run.call_args.kwargs["timeout"] == 42
+
+    def test_generic_static_unpacker_rejects_corrupt_mz_overlay(self, tmp_path: Path):
+        """M6: Overlay starting with MZ followed by garbage is rejected and not written."""
+        pe_bytes = build_minimal_pe(overlay=b"MZ" + b"\xff" * 512)
+        sample = tmp_path / "garbage_overlay.exe"
+        sample.write_bytes(pe_bytes)
+        output = tmp_path / "unpacked_garbage.exe"
+
+        unpacker = GenericStaticUnpacker()
+        with PEContext(sample) as ctx:
+            assert ctx.initialize() is True
+            result = unpacker.unpack(ctx, output)
+            assert not result.success
+            assert not output.exists()
+
+    def test_generic_static_unpacker_extracts_valid_pe_overlay(self, tmp_path: Path):
+        """M6: Overlay containing a valid PE image is extracted and written to output."""
+        inner_pe = build_minimal_pe()
+        pe_bytes = build_minimal_pe(overlay=inner_pe)
+        sample = tmp_path / "valid_overlay.exe"
+        sample.write_bytes(pe_bytes)
+        output = tmp_path / "unpacked_valid.exe"
+
+        unpacker = GenericStaticUnpacker()
+        with PEContext(sample) as ctx:
+            assert ctx.initialize() is True
+            result = unpacker.unpack(ctx, output)
+            assert result.success
+            assert output.exists()
+            assert output.read_bytes() == inner_pe
 
     def test_generic_static_unpacker_invalid_pe(self, tmp_path: Path):
         """Verify GenericStaticUnpacker rejects unparsed / invalid PE."""

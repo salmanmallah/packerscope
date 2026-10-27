@@ -112,12 +112,13 @@ class DynamicUnpacker(BaseUnpacker):
         """Check if a backend is configured and available."""
         return self._backend is not None
 
-    def unpack(self, ctx: PEContext, output_path: Path) -> UnpackResult:
+    def unpack(self, ctx: PEContext, output_path: Path, timeout: int = 60) -> UnpackResult:
         """Attempt dynamic unpacking.
 
         Args:
             ctx: Analysis context.
             output_path: Where to write the unpacked file.
+            timeout: Timeout in seconds.
 
         Returns:
             UnpackResult — currently always fails with a descriptive

@@ -1,20 +1,17 @@
-# PackerScope - Required Dependencies
+# PackerScope - Core Runtime Dependencies
 pefile>=2024.8.26
 pydantic>=2.9
 pydantic-settings>=2.5
 click>=8.1
 rich>=13.9
 structlog>=24.4
-PyYAML>=6.0
-capstone>=5.0
+pyyaml>=6.0
 colorama>=0.4.6; sys_platform == 'win32'
 
-# Recommended - Advanced Analysis
-lief>=0.15
-
-# Recommended - Hashing (Fuzzy)
-ppdeep>=20200723
-
-# Recommended - Dynamic Analysis / Unpacking
-frida>=16.5
-# qiling>=1.4
+# Optional Extras (install via: pip install -e ".[all]" or pip install "packerscope[analysis,yara,hashing]")
+# Disassembly / Entry-Point Analysis:
+#   capstone>=5.0
+# YARA Scanning:
+#   yara-python>=4.5
+# Fuzzy Hashing (SSDEEP):
+#   ppdeep>=20200723

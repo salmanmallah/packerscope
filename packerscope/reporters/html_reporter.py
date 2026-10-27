@@ -6,14 +6,34 @@ details sections, color-coded verdicts, and entropy visualizations.
 
 from __future__ import annotations
 
-from pathlib import Path
+from html import escape as _h
+from typing import TYPE_CHECKING
 
-from packerscope.core.enums import ReportFormat
+from packerscope.core.enums import EntropyClass, PackerType, ReportFormat
 from packerscope.core.interfaces import BaseReporter
-from packerscope.core.models import AnalysisReport
+from packerscope.reporting.display import sanitize_filename
 from packerscope.utils.logger import get_logger
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from packerscope.core.models import AnalysisReport
+
 logger = get_logger(__name__)
+
+
+def esc(x: object) -> str:
+    """HTML-escape any object for safe interpolation into HTML templates."""
+    return _h(str(x), quote=True)
+
+
+def _entropy_tag_class(e_cls: EntropyClass) -> str:
+    """Map an EntropyClass enum to the corresponding CSS tag class."""
+    if e_cls == EntropyClass.VERY_HIGH:
+        return "danger"
+    if e_cls == EntropyClass.HIGH:
+        return "warn"
+    return "ok"
 
 
 class HTMLReporter(BaseReporter):
@@ -33,21 +53,28 @@ class HTMLReporter(BaseReporter):
             Path to the generated HTML file.
         """
         output_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = Path(report.file_name).name.replace("/", "_").replace("\\", "_")
+        safe_name = sanitize_filename(report.file_name)
         filename = f"{safe_name}_{report.metadata.sha256[:12]}.html"
         output_path = output_dir / filename
 
         v = report.verdict
         m = report.metadata
-        verdict_color = "#e74c3c" if v.is_packed else "#27ae60"
-        verdict_text = "PACKED" if v.is_packed else "NOT PACKED"
+        if v.packer == PackerType.INVALID:
+            verdict_color = "#d29922"
+            verdict_text = "INVALID PE"
+        elif v.is_packed:
+            verdict_color = "#e74c3c"
+            verdict_text = "PACKED"
+        else:
+            verdict_color = "#27ae60"
+            verdict_text = "NOT PACKED"
 
         html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PackerScope Report — {report.file_name}</title>
+<title>PackerScope Report — {esc(report.file_name)}</title>
 <style>
   :root {{ --accent: {verdict_color}; --bg: #0d1117; --card: #161b22;
            --text: #c9d1d9; --border: #30363d; --muted: #8b949e; }}
@@ -82,13 +109,13 @@ class HTMLReporter(BaseReporter):
 </head>
 <body>
 <h1>🔬 PackerScope Analysis Report</h1>
-<p style="color:var(--muted)">File: <code>{report.file_name}</code> · Duration: {report.analysis_duration_seconds:.3f}s</p>
+<p style="color:var(--muted)">File: <code>{esc(report.file_name)}</code> · Duration: {report.analysis_duration_seconds:.3f}s</p>
 
 <div class="card">
   <div class="verdict">{verdict_text}</div>
   <div class="verdict-meta">
-    Packer: <strong>{v.packer.value}</strong> ·
-    Confidence: <strong>{v.confidence:.1%}</strong> ({v.confidence_level.value})
+    Packer: <strong>{esc(v.packer.value)}</strong> ·
+    Confidence: <strong>{v.confidence:.1%}</strong> ({esc(v.confidence_level.value)})
   </div>
   <div class="bar"><div class="bar-fill" style="width:{v.confidence * 100:.0f}%;background:var(--accent)"></div></div>
 </div>
@@ -98,7 +125,7 @@ class HTMLReporter(BaseReporter):
         if v.reasons:
             html += '<div class="card"><h2>Detection Reasons</h2>\n'
             for r in v.reasons:
-                html += f'  <div class="reason">{r}</div>\n'
+                html += f'  <div class="reason">{esc(r)}</div>\n'
             html += "</div>\n"
 
         # Metadata
@@ -106,26 +133,27 @@ class HTMLReporter(BaseReporter):
 <h2>📋 File Metadata</h2>
 <table>
 <tr><th>Property</th><th>Value</th></tr>
-<tr><td>MD5</td><td><code>{m.md5}</code></td></tr>
-<tr><td>SHA256</td><td><code>{m.sha256}</code></td></tr>
-<tr><td>Imphash</td><td><code>{m.imphash or "N/A"}</code></td></tr>
+<tr><td>MD5</td><td><code>{esc(m.md5)}</code></td></tr>
+<tr><td>SHA256</td><td><code>{esc(m.sha256)}</code></td></tr>
+<tr><td>Imphash</td><td><code>{esc(m.imphash or "N/A")}</code></td></tr>
 <tr><td>Size</td><td>{m.file_size:,} bytes</td></tr>
-<tr><td>Machine</td><td>{m.machine_type}</td></tr>
+<tr><td>Machine</td><td>{esc(m.machine_type)}</td></tr>
 </table></div>
 """
 
         # Entropy
         if report.entropy:
             e = report.entropy
+            whole_tag_cls = _entropy_tag_class(e.whole_file_class)
             html += f"""<div class="card">
 <h2>📊 Entropy Analysis</h2>
 <p>Whole file: <strong>{e.whole_file_entropy:.4f}</strong>
-<span class="tag {"danger" if e.whole_file_entropy > 7 else "warn" if e.whole_file_entropy > 6 else "ok"}">{e.whole_file_class.value}</span></p>
+<span class="tag {whole_tag_cls}">{esc(e.whole_file_class.value)}</span></p>
 <table><tr><th>Section</th><th>Entropy</th><th>Class</th><th>Size</th></tr>
 """
             for se in e.section_entropies:
-                tag_cls = "danger" if se.entropy > 7 else "warn" if se.entropy > 6 else "ok"
-                html += f'<tr><td><code>{se.name}</code></td><td>{se.entropy:.4f}</td><td><span class="tag {tag_cls}">{se.entropy_class.value}</span></td><td>{se.size:,}</td></tr>\n'
+                tag_cls = _entropy_tag_class(se.entropy_class)
+                html += f'<tr><td><code>{esc(se.name)}</code></td><td>{se.entropy:.4f}</td><td><span class="tag {tag_cls}">{esc(se.entropy_class.value)}</span></td><td>{se.size:,}</td></tr>\n'
             html += "</table></div>\n"
 
         # Detection Results
@@ -137,14 +165,14 @@ class HTMLReporter(BaseReporter):
                     if d.is_packed
                     else '<span class="tag ok">NO</span>'
                 )
-                html += f"<tr><td>{d.detector_name}</td><td>{packed_tag}</td><td>{d.confidence:.1%}</td><td>{d.packer_hint.value}</td></tr>\n"
+                html += f"<tr><td>{esc(d.detector_name)}</td><td>{packed_tag}</td><td>{d.confidence:.1%}</td><td>{esc(d.packer_hint.value)}</td></tr>\n"
             html += "</table></div>\n"
 
         # Signatures
         if report.signatures:
             html += '<div class="card"><h2>✍️ Signature Matches</h2>\n<table><tr><th>Name</th><th>Confidence</th><th>Offset</th></tr>\n'
             for sig in report.signatures:
-                html += f"<tr><td>{sig.signature_name}</td><td>{sig.confidence:.0%}</td><td>{sig.offset:#x}</td></tr>\n"
+                html += f"<tr><td>{esc(sig.signature_name)}</td><td>{sig.confidence:.0%}</td><td>{sig.offset:#x}</td></tr>\n"
             html += "</table></div>\n"
 
         # Unpack result
@@ -155,13 +183,13 @@ class HTMLReporter(BaseReporter):
                 if ur.success
                 else '<span class="tag danger">FAILED</span>'
             )
-            html += f'<div class="card"><h2>📦 Unpacking</h2><p>{status} Strategy: {ur.strategy_used}</p>'
+            html += f'<div class="card"><h2>📦 Unpacking</h2><p>{status} Strategy: {esc(ur.strategy_used)}</p>'
             if ur.error_message:
-                html += f'<p style="color:var(--muted)">{ur.error_message}</p>'
+                html += f'<p style="color:var(--muted)">{esc(ur.error_message)}</p>'
             html += "</div>\n"
 
         html += f"""
-<footer>Generated by PackerScope v{report.framework_version} · For defensive security research only</footer>
+<footer>Generated by PackerScope v{esc(report.framework_version)} · For defensive security research only</footer>
 </body></html>"""
 
         output_path.write_text(html, encoding="utf-8")

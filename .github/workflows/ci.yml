@@ -27,6 +27,13 @@ jobs:
       - name: Run Ruff Format Check
         run: ruff format --check .
 
+      - name: Check no bare UPX subprocess execution
+        run: |
+          if grep -rn 'subprocess\.run(\["upx"' packerscope/; then
+            echo "Bare 'upx' execution found!"
+            exit 1
+          fi
+
   test:
     name: Test (${{ matrix.os }} - Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}

@@ -17,9 +17,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from packerscope.constants import (
-    DEFAULT_HEURISTIC_WEIGHTS,
-)
+from packerscope.config import HeuristicWeights
 from packerscope.core.enums import (
     ConfidenceLevel,
     DetectionMethod,
@@ -28,10 +26,10 @@ from packerscope.core.enums import (
 )
 from packerscope.core.interfaces import BaseDetector
 from packerscope.core.models import DetectionResult, PackerVerdict
+from packerscope.detectors.signature_detector import SignatureDetector
 from packerscope.utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from packerscope.config import HeuristicWeights
     from packerscope.context import PEContext
 
 logger = get_logger(__name__)
@@ -65,16 +63,11 @@ class HeuristicDetector(BaseDetector):
 
         Args:
             weights: Custom heuristic weights. If None, defaults from
-                constants are used.
+                ``HeuristicWeights`` are used.
         """
-        if weights is not None:
-            self._weights = {
-                field: getattr(weights, field) for field in weights.__class__.model_fields
-            }
-            self._max_score = weights.max_score
-        else:
-            self._weights = dict(DEFAULT_HEURISTIC_WEIGHTS)
-            self._max_score = sum(DEFAULT_HEURISTIC_WEIGHTS.values())
+        self._explicit_weights = weights is not None
+        self._weights: HeuristicWeights = weights or HeuristicWeights()
+        self._max_score = self._weights.max_score
 
     def detect(self, ctx: PEContext) -> DetectionResult:
         """Aggregate all prior detection results into a composite score.
@@ -90,6 +83,13 @@ class HeuristicDetector(BaseDetector):
             DetectionResult with composite confidence and packer verdict.
         """
         start = time.monotonic()
+        if not self._explicit_weights:
+            cfg = getattr(ctx, "config", None)
+            cfg_weights = getattr(cfg, "heuristic_weights", None) if cfg is not None else None
+            if isinstance(cfg_weights, HeuristicWeights) and self._weights == HeuristicWeights():
+                self._weights = cfg_weights
+        self._max_score = self._weights.max_score
+
         score = 0.0
         reasons: list[str] = []
         packer_votes: dict[PackerType, float] = {}
@@ -127,6 +127,9 @@ class HeuristicDetector(BaseDetector):
         # --- Feature: Abnormal Alignment ---
         score, reasons = self._check_alignment(ctx, score, reasons, packer_votes)
 
+        # --- Feature: Compressed Resources ---
+        score, reasons = self._check_compressed_resources(ctx, score, reasons, packer_votes)
+
         # --- Feature: Missing Debug Info ---
         score, reasons = self._check_debug_info(ctx, score, reasons, packer_votes)
 
@@ -139,7 +142,9 @@ class HeuristicDetector(BaseDetector):
         is_packed = normalized_score >= 0.40  # MEDIUM threshold
 
         # Determine packer from votes
-        packer = self._determine_packer(packer_votes)
+        packer = (
+            self._determine_packer(packer_votes, is_packed=True) if is_packed else PackerType.NONE
+        )
 
         # Build verdict and store in context
         contributing = {
@@ -198,7 +203,7 @@ class HeuristicDetector(BaseDetector):
             return score, reasons
 
         if ctx.entropy.whole_file_class in (EntropyClass.HIGH, EntropyClass.VERY_HIGH):
-            weight = self._weights.get("high_entropy", 25)
+            weight = self._weights.high_entropy
             score += weight
             reasons.append(
                 f"High whole-file entropy: {ctx.entropy.whole_file_entropy:.2f} "
@@ -230,13 +235,13 @@ class HeuristicDetector(BaseDetector):
             return score, reasons
 
         if section_result.is_packed and section_result.packer_hint != PackerType.NONE:
-            weight = self._weights.get("known_packer_sections", 20)
+            weight = self._weights.known_packer_sections
             score += weight
             packer = section_result.packer_hint
             votes[packer] = votes.get(packer, 0) + weight
             reasons.append(f"Known packer section names detected: {packer.value}")
         elif section_result.is_packed:
-            weight = self._weights.get("suspicious_section_names", 20)
+            weight = self._weights.suspicious_section_names
             score += weight
             reasons.append("Suspicious section names detected")
 
@@ -262,7 +267,7 @@ class HeuristicDetector(BaseDetector):
             return score, reasons
 
         if ctx.imports.total_imports < 10:
-            weight = self._weights.get("tiny_iat", 15)
+            weight = self._weights.tiny_iat
             score += weight
             reasons.append(
                 f"Very small IAT: {ctx.imports.total_imports} total imports "
@@ -292,7 +297,7 @@ class HeuristicDetector(BaseDetector):
         """Check for read-write-execute sections."""
         rwx = [s for s in ctx.sections if s.is_rwx]
         if rwx:
-            weight = self._weights.get("rwx_sections", 10)
+            weight = self._weights.rwx_sections
             score += weight
             reasons.append(
                 f"{len(rwx)} section(s) with RWX permissions: {', '.join(s.name for s in rwx)}"
@@ -308,17 +313,31 @@ class HeuristicDetector(BaseDetector):
     ) -> tuple[float, list[str]]:
         """Check signature match signals."""
         if ctx.signature_matches:
-            weight = self._weights.get("signature_match", 30)
-            best = max(ctx.signature_matches, key=lambda m: m.confidence)
+            weight = self._weights.signature_match
+            sorted_matches = sorted(ctx.signature_matches, key=lambda m: m.confidence, reverse=True)
+            best = sorted_matches[0]
             score += weight * best.confidence
             reasons.append(
                 f"Signature match: {best.signature_name} (confidence: {best.confidence:.0%})"
             )
-            # Vote for the packer from signature
             sig_result = ctx.get_detection("signatures")
-            if sig_result and sig_result.packer_hint != PackerType.NONE:
-                packer = sig_result.packer_hint
-                votes[packer] = votes.get(packer, 0) + weight * best.confidence
+            fallback_packer = (
+                sig_result.packer_hint
+                if sig_result and sig_result.packer_hint != PackerType.NONE
+                else PackerType.NONE
+            )
+            seen_families: set[PackerType] = set()
+            for m in sorted_matches:
+                packer = SignatureDetector._name_to_packer(m.signature_name)
+                if packer in (PackerType.NONE, PackerType.UNKNOWN) and fallback_packer not in (
+                    PackerType.NONE,
+                    PackerType.UNKNOWN,
+                ):
+                    packer = fallback_packer
+                if packer != PackerType.NONE:
+                    factor = 1.0 if packer not in seen_families else 0.5
+                    seen_families.add(packer)
+                    votes[packer] = votes.get(packer, 0.0) + factor * weight * m.confidence
         return score, reasons
 
     def _check_yara(
@@ -330,7 +349,7 @@ class HeuristicDetector(BaseDetector):
     ) -> tuple[float, list[str]]:
         """Check YARA match signals."""
         if ctx.yara_matches:
-            weight = self._weights.get("yara_match", 25)
+            weight = self._weights.yara_match
             best = max(ctx.yara_matches, key=lambda m: m.confidence)
             score += weight * best.confidence
             reasons.append(f"YARA rule match: {best.rule_name} (confidence: {best.confidence:.0%})")
@@ -352,7 +371,7 @@ class HeuristicDetector(BaseDetector):
             return score, reasons
 
         if ctx.entrypoint.stub_detected:
-            weight = self._weights.get("entry_point_stub", 15)
+            weight = self._weights.entry_point_stub
             score += weight
             stub_info = f" ({ctx.entrypoint.stub_type})" if ctx.entrypoint.stub_type else ""
             reasons.append(f"Packer stub detected at entry point{stub_info}")
@@ -379,7 +398,7 @@ class HeuristicDetector(BaseDetector):
             return score, reasons
 
         if not ctx.entrypoint.is_in_code_section:
-            weight = self._weights.get("ep_outside_text", 10)
+            weight = self._weights.ep_outside_text
             score += weight
             reasons.append(f"Entry point in non-code section: {ctx.entrypoint.entry_point_section}")
         return score, reasons
@@ -401,7 +420,7 @@ class HeuristicDetector(BaseDetector):
             return score, reasons
 
         if ctx.structure.has_overlay and ctx.structure.overlay_size > 100 * 1024 and score > 5:
-            weight = self._weights.get("large_overlay", 5)
+            weight = self._weights.large_overlay
             score += weight
             size_kb = ctx.structure.overlay_size / 1024
             reasons.append(f"Large overlay data: {size_kb:.1f} KB")
@@ -420,11 +439,11 @@ class HeuristicDetector(BaseDetector):
 
         # Missing relocations in a DLL is especially suspicious
         if not ctx.structure.has_relocations and ctx.structure.is_dll:
-            weight = self._weights.get("no_relocations", 5)
+            weight = self._weights.no_relocations
             score += weight * 2  # Double weight for DLLs
             reasons.append("DLL missing relocations (highly suspicious)")
         elif not ctx.structure.has_relocations:
-            weight = self._weights.get("no_relocations", 5)
+            weight = self._weights.no_relocations
             score += weight
             reasons.append("Missing relocation table")
         return score, reasons
@@ -443,7 +462,7 @@ class HeuristicDetector(BaseDetector):
         # Check section alignment is power of 2
         sa = ctx.structure.section_alignment
         if sa > 0 and (sa & (sa - 1)) != 0:
-            weight = self._weights.get("abnormal_alignment", 5)
+            weight = self._weights.abnormal_alignment
             score += weight
             reasons.append(f"Abnormal section alignment: {sa:#x}")
 
@@ -452,6 +471,26 @@ class HeuristicDetector(BaseDetector):
             score += 3
             reasons.append(f"Abnormal file alignment: {fa:#x}")
 
+        return score, reasons
+
+    def _check_compressed_resources(
+        self,
+        ctx: PEContext,
+        score: float,
+        reasons: list[str],
+        votes: dict[PackerType, float],
+    ) -> tuple[float, list[str]]:
+        """Check for compressed or encrypted resources (.rsrc section)."""
+        for sec in ctx.sections:
+            if (
+                ".rsrc" in sec.name.strip().rstrip("\x00").lower()
+                and (sec.entropy_class == EntropyClass.VERY_HIGH or sec.entropy >= 7.2)
+                and sec.raw_size > 1024
+            ):
+                weight = self._weights.compressed_resources
+                score += weight
+                reasons.append("Compressed resources detected (very high .rsrc entropy)")
+                break
         return score, reasons
 
     def _check_debug_info(
@@ -470,7 +509,7 @@ class HeuristicDetector(BaseDetector):
             return score, reasons
 
         if not ctx.structure.has_debug_info and score > 10:
-            weight = self._weights.get("missing_debug_info", 3)
+            weight = self._weights.missing_debug_info
             score += weight
             reasons.append("No debug information present")
         return score, reasons
@@ -495,25 +534,28 @@ class HeuristicDetector(BaseDetector):
             # Correlated guard: timestamp alone is not sufficient signal
             small_imports = ctx.imports is not None and ctx.imports.total_imports < 15
             if small_imports:
-                weight = self._weights.get("suspicious_timestamp", 3)
+                weight = self._weights.suspicious_timestamp
                 score += weight
                 ts = ctx.structure.compile_timestamp
                 reasons.append(f"Suspicious compile timestamp with minimal imports: {ts}")
         return score, reasons
 
-    def _determine_packer(self, votes: dict[PackerType, float]) -> PackerType:
+    def _determine_packer(
+        self, votes: dict[PackerType, float], is_packed: bool = False
+    ) -> PackerType:
         """Select the packer with the highest weighted vote.
 
         Args:
             votes: Packer type to cumulative vote weight mapping.
+            is_packed: Whether the overall verdict is packed.
 
         Returns:
             The PackerType with the highest total votes, or
             GENERIC_PACKED if votes exist but no clear winner,
-            or UNKNOWN if no votes.
+            UNKNOWN if packed with no votes, or NONE if not packed with no votes.
         """
         if not votes:
-            return PackerType.UNKNOWN
+            return PackerType.UNKNOWN if is_packed else PackerType.NONE
 
         # Filter out NONE and UNKNOWN
         valid_votes = {

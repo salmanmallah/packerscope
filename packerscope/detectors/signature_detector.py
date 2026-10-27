@@ -36,8 +36,9 @@ _NAME_KEYWORDS: list[tuple[str, PackerType]] = [
     ("armadillo", PackerType.ARMADILLO),
     ("enigma", PackerType.ENIGMA),
     ("obsidium", PackerType.OBSIDIUM),
-    ("upack", PackerType.UPACK),
+    ("upack/winupack", PackerType.UPACK),
     ("winupack", PackerType.WINUPACK),
+    ("upack", PackerType.UPACK),
     ("molebox", PackerType.MOLEBOX),
 ]
 
@@ -91,10 +92,16 @@ class SignatureDetector(BaseDetector):
             )
 
         # Read entry point bytes
-        ep_data = ctx.pe.entry_point_data(512)
+        cfg = getattr(ctx, "config", None)
+        cfg_ep_bytes = getattr(cfg, "entry_point_bytes", None) if cfg is not None else None
+        ep_len = max(cfg_ep_bytes, 512) if isinstance(cfg_ep_bytes, int) else 512
+        ep_data = ctx.pe.entry_point_data(ep_len)
         matches: list[SignatureMatch] = []
+        seen_names: set[str] = set()
 
         for sig in self._sigs:
+            if sig.name in seen_names:
+                continue
             if sig.ep_only:
                 # Match against entry point bytes
                 if self._match_pattern(ep_data, sig.pattern):
@@ -106,6 +113,7 @@ class SignatureDetector(BaseDetector):
                         confidence=0.85,
                         ep_only=True,
                     )
+                    seen_names.add(sig.name)
                     matches.append(match)
                     ctx.add_signature_match(match)
             else:
@@ -121,6 +129,7 @@ class SignatureDetector(BaseDetector):
                         confidence=0.75,
                         ep_only=False,
                     )
+                    seen_names.add(sig.name)
                     matches.append(match)
                     ctx.add_signature_match(match)
 
@@ -159,21 +168,38 @@ class SignatureDetector(BaseDetector):
 
     def _load_signatures(self) -> list[PEiDSignature]:
         """Load PEiD signatures from the configured directory."""
-        search_dirs = []
+        raw_dirs: list[Path] = []
         if self._signatures_dir:
-            search_dirs.append(self._signatures_dir)
+            raw_dirs.append(self._signatures_dir)
 
         # Also try default location relative to this file
         pkg_dir = Path(__file__).parent.parent / "signatures"
         if pkg_dir.exists():
-            search_dirs.append(pkg_dir)
+            raw_dirs.append(pkg_dir)
+
+        search_dirs: list[Path] = []
+        seen_dirs: set[Path] = set()
+        for d in raw_dirs:
+            try:
+                resolved = d.resolve()
+            except Exception:
+                resolved = d
+            if resolved not in seen_dirs and d.exists():
+                seen_dirs.add(resolved)
+                search_dirs.append(d)
 
         all_sigs: list[PEiDSignature] = []
+        seen_sigs: set[tuple[str, tuple[int | None, ...], bool]] = set()
         for d in search_dirs:
-            for db_file in d.glob("*.txt"):
+            for db_file in sorted(d.glob("*.txt")):
                 parser = PEiDParser(db_file)
-                all_sigs.extend(parser.load())
+                for sig in parser.load():
+                    key = (sig.name, tuple(sig.pattern), sig.ep_only)
+                    if key not in seen_sigs:
+                        seen_sigs.add(key)
+                        all_sigs.append(sig)
 
+        all_sigs.sort(key=lambda s: len(s.pattern), reverse=True)
         logger.info("signatures_loaded_total", count=len(all_sigs))
         return all_sigs
 

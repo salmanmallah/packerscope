@@ -17,7 +17,7 @@ from packerscope.orchestrator import Orchestrator
 try:
     __version__ = version("packerscope")
 except PackageNotFoundError:
-    __version__ = "0.3.0"
+    __version__ = "0.4.0"
 __author__ = "Salman Mallah"
 __maintainer__ = "Salman Mallah"
 __email__ = "mallahsalman06@gmail.com"
@@ -71,9 +71,6 @@ def scan(
     """
     from packerscope.utils.logger import setup_logging
 
-    log_level = "INFO" if verbose else "WARNING"
-    setup_logging(level=log_level)
-
     cfg = config.model_copy(deep=True) if config is not None else Config()
     if unpack:
         cfg.enable_unpack = True
@@ -81,6 +78,9 @@ def scan(
         cfg.output_dir = Path(output_dir)
     if formats:
         cfg.report_formats = formats
+
+    log_level = "INFO" if verbose else cfg.log_level.value
+    setup_logging(level=log_level, log_file=cfg.log_file, json_output=cfg.log_json)
 
     orchestrator = Orchestrator(config=cfg)
     return orchestrator.analyze(Path(target))
@@ -122,9 +122,6 @@ def batch_scan(
     """
     from packerscope.utils.logger import setup_logging
 
-    log_level = "INFO" if verbose else "WARNING"
-    setup_logging(level=log_level)
-
     cfg = config.model_copy(deep=True) if config is not None else Config()
     if workers is not None:
         cfg.max_workers = workers
@@ -132,6 +129,9 @@ def batch_scan(
         cfg.enable_unpack = True
     if output_dir:
         cfg.output_dir = Path(output_dir)
+
+    log_level = "INFO" if verbose else cfg.log_level.value
+    setup_logging(level=log_level, log_file=cfg.log_file, json_output=cfg.log_json)
 
     # Resolve target paths
     file_paths: list[Path] = []

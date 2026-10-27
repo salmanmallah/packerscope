@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
+from packerscope.config import EntropyThresholds
 from packerscope.core.enums import DetectionMethod, EntropyClass
 from packerscope.core.interfaces import BaseDetector
 from packerscope.core.models import (
@@ -27,10 +28,6 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# Thresholds
-_HIGH_FILE_ENTROPY = 6.5
-_VERY_HIGH_SECTION_ENTROPY = 7.0
-_HIGH_SECTION_ENTROPY = 6.8
 _ENTROPY_SPREAD_THRESHOLD = 3.0  # difference between min and max section entropy
 
 
@@ -46,6 +43,9 @@ class EntropyDetector(BaseDetector):
     version: str = "1.0.0"
     priority: int = 10
 
+    def __init__(self, thresholds: EntropyThresholds | None = None) -> None:
+        self._thresholds = thresholds
+
     def detect(self, ctx: PEContext) -> DetectionResult:
         """Run entropy analysis on the PE file.
 
@@ -60,19 +60,39 @@ class EntropyDetector(BaseDetector):
         is_packed = False
         confidence = 0.0
 
+        cfg = getattr(ctx, "config", None)
+        cfg_thresholds = getattr(cfg, "entropy_thresholds", None) if cfg is not None else None
+        thresholds = self._thresholds or (
+            cfg_thresholds if isinstance(cfg_thresholds, EntropyThresholds) else None
+        )
+        high_section_threshold = thresholds.medium_max if thresholds else 6.5
+        very_high_section_threshold = thresholds.high_max if thresholds else 7.2
+
         # Whole-file entropy
         whole_entropy = calculate_entropy(ctx.raw_data)
-        whole_class = classify_entropy(whole_entropy)
+        whole_class = classify_entropy(whole_entropy, thresholds=thresholds)
 
         # Per-section entropy
         section_entropies: list[SectionEntropy] = []
         section_infos: list[SectionInfo] = []
 
         if ctx.pe and ctx.pe.is_valid:
-            for sec in ctx.pe.sections:
-                sec_data = sec.data if sec.data else b""
+            for idx, sec in enumerate(ctx.pe.sections):
+                sec_data: bytes = b""
+                if hasattr(ctx.pe, "section_data"):
+                    try:
+                        candidate = ctx.pe.section_data(idx)
+                        if isinstance(candidate, (bytes, bytearray)):
+                            sec_data = bytes(candidate)
+                    except Exception:
+                        sec_data = b""
+                if not sec_data:
+                    fallback = getattr(sec, "data", b"")
+                    if isinstance(fallback, (bytes, bytearray)):
+                        sec_data = bytes(fallback)
+
                 sec_ent = calculate_entropy(sec_data) if sec_data else 0.0
-                sec_class = classify_entropy(sec_ent)
+                sec_class = classify_entropy(sec_ent, thresholds=thresholds)
 
                 section_entropies.append(
                     SectionEntropy(
@@ -108,8 +128,9 @@ class EntropyDetector(BaseDetector):
                     )
                 )
 
-        # Store sections in context
-        ctx.sections = section_infos
+        # Store sections in context (if not already populated or if custom thresholds used)
+        if not ctx.sections or self._thresholds is not None or thresholds is not None:
+            ctx.sections = section_infos
 
         # Statistics
         ent_values = [se.entropy for se in section_entropies] if section_entropies else [0.0]
@@ -141,28 +162,32 @@ class EntropyDetector(BaseDetector):
         high_sections = [
             s
             for s in section_entropies
-            if s.entropy >= _HIGH_SECTION_ENTROPY and ".rsrc" not in s.name.lower()
+            if s.entropy >= high_section_threshold and ".rsrc" not in s.name.lower()
         ]
         very_high = [
             s
             for s in section_entropies
-            if s.entropy >= _VERY_HIGH_SECTION_ENTROPY and ".rsrc" not in s.name.lower()
+            if s.entropy >= very_high_section_threshold and ".rsrc" not in s.name.lower()
         ]
 
         if very_high:
             is_packed = True
             confidence = max(confidence, 0.75)
             names = ", ".join(s.name for s in very_high)
-            reasons.append(f"{len(very_high)} section(s) with very high entropy (>7.0): {names}")
+            reasons.append(
+                f"{len(very_high)} section(s) with very high entropy (>={very_high_section_threshold}): {names}"
+            )
 
         if len(high_sections) > 1:
             is_packed = True
             confidence = max(confidence, 0.70)
-            reasons.append(f"{len(high_sections)} sections with high entropy (>6.8)")
+            reasons.append(
+                f"{len(high_sections)} sections with high entropy (>={high_section_threshold})"
+            )
 
         # Large spread between min and max section entropy
         spread = max_ent - min_ent
-        if spread > _ENTROPY_SPREAD_THRESHOLD and max_ent > _HIGH_SECTION_ENTROPY:
+        if spread > _ENTROPY_SPREAD_THRESHOLD and max_ent > high_section_threshold:
             confidence = max(confidence, 0.55)
             reasons.append(f"Large entropy spread between sections: {min_ent:.2f} — {max_ent:.2f}")
 

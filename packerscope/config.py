@@ -24,11 +24,23 @@ from packerscope.core.enums import LogLevel, ReportFormat
 
 
 class EntropyThresholds(BaseModel):
-    """Entropy classification thresholds."""
+    """Entropy classification thresholds.
 
-    low_max: float = Field(default=3.5, description="Upper bound for LOW entropy")
-    medium_max: float = Field(default=5.5, description="Upper bound for MEDIUM entropy")
-    high_max: float = Field(default=7.0, description="Upper bound for HIGH entropy")
+    Canonical bands:
+        * LOW < 4.0
+        * MEDIUM < 6.5
+        * HIGH < 7.2
+        * VERY_HIGH >= 7.2 (up to 8.0)
+
+    Rationale: ~6.8–7.0 is common for UPX-compressed code whereas signed
+    installers and normal binaries legitimately hit 6.3–6.6; 6.5/7.2 keeps
+    the false-positive rate for normal binaries low while still catching
+    most packers.
+    """
+
+    low_max: float = Field(default=4.0, description="Upper bound for LOW entropy")
+    medium_max: float = Field(default=6.5, description="Upper bound for MEDIUM entropy")
+    high_max: float = Field(default=7.2, description="Upper bound for HIGH entropy")
     very_high_max: float = Field(default=8.0, description="Upper bound for VERY_HIGH entropy")
 
 
@@ -118,8 +130,16 @@ class Config(BaseSettings):
         description="Default output directory for reports and unpacked files",
     )
     plugins_dir: Path = Field(
-        default_factory=lambda: _PACKAGE_ROOT / "plugins",
-        description="Directory for external plugins",
+        default_factory=lambda: Path.home() / ".packerscope" / "plugins",
+        description="Directory for external plugins (default: ~/.packerscope/plugins)",
+    )
+    plugins_enabled: bool = Field(
+        default=True,
+        description="Enable loading external plugins from plugins_dir and entry points",
+    )
+    upx_path: Path | None = Field(
+        default=None,
+        description="Explicit absolute path to upx executable",
     )
 
     # --- Analysis Settings ---
@@ -210,6 +230,22 @@ class Config(BaseSettings):
         """Ensure max_file_size is positive."""
         if v <= 0:
             return 100 * 1024 * 1024  # Default 100MB
+        return v
+
+    @field_validator("entry_point_bytes")
+    @classmethod
+    def validate_entry_point_bytes(cls, v: int) -> int:
+        """Ensure entry_point_bytes is strictly positive."""
+        if v <= 0:
+            raise ValueError("entry_point_bytes must be > 0")
+        return v
+
+    @field_validator("unpack_timeout")
+    @classmethod
+    def validate_unpack_timeout(cls, v: int) -> int:
+        """Ensure unpack_timeout is strictly positive."""
+        if v <= 0:
+            raise ValueError("unpack_timeout must be > 0")
         return v
 
     @classmethod

@@ -45,6 +45,9 @@ class EntryPointDetector(BaseDetector):
     version: str = "1.0.0"
     priority: int = 40
 
+    def __init__(self, entry_point_bytes: int | None = None) -> None:
+        self._entry_point_bytes = entry_point_bytes
+
     def detect(self, ctx: PEContext) -> DetectionResult:
         """Analyze entry point bytes for packer indicators.
 
@@ -67,15 +70,19 @@ class EntryPointDetector(BaseDetector):
         if not ctx.pe or not ctx.pe.is_valid:
             return DetectionResult.empty(self.name, DetectionMethod.ENTRYPOINT_ANALYSIS)
 
+        cfg = getattr(ctx, "config", None)
+        cfg_ep_bytes = getattr(cfg, "entry_point_bytes", None) if cfg is not None else None
+        ep_len = self._entry_point_bytes or (cfg_ep_bytes if isinstance(cfg_ep_bytes, int) else 256)
+
         ep_rva = ctx.pe.entry_point_rva
-        ep_data = ctx.pe.entry_point_data(256)
+        ep_data = ctx.pe.entry_point_data(ep_len)
 
         # Determine EP section
         ep_section = self._find_ep_section(ctx)
         is_in_code = ep_section.lower() in (".text", "code", ".code", "text")
 
-        # --- Raw byte pattern checks (always available) ---
-        for pattern, desc in _PACKER_STUBS.items():
+        # --- Raw byte pattern checks (always available, longest pattern first) ---
+        for pattern, desc in sorted(_PACKER_STUBS.items(), key=lambda kv: len(kv[0]), reverse=True):
             if ep_data.startswith(pattern):
                 stub_detected = True
                 stub_type = desc

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import math
 import os
 from pathlib import Path
-
-import pytest
+from unittest.mock import PropertyMock, patch
 
 from packerscope.core.enums import EntropyClass
 from packerscope.utils.entropy import calculate_entropy, classify_entropy
 from packerscope.utils.hasher import FileHasher
+from packerscope.utils.pe_parser import PEParser
+from tests.helpers.pe_builder import build_minimal_pe
 
 # ── Entropy Tests ──────────────────────────────────────────────────────────
 
@@ -72,6 +72,11 @@ class TestClassifyEntropy:
         result = classify_entropy(0.0)
         assert result is EntropyClass.LOW
 
+    def test_canonical_6_2_and_7_3(self):
+        """M1: 6.2 classifies as MEDIUM and 7.3 classifies as VERY_HIGH."""
+        assert classify_entropy(6.2) is EntropyClass.MEDIUM
+        assert classify_entropy(7.3) is EntropyClass.VERY_HIGH
+
 
 # ── Hasher Tests ───────────────────────────────────────────────────────────
 
@@ -121,3 +126,40 @@ class TestAnalysisPool:
 
         pool = AnalysisPool(max_workers=4)
         assert pool._max_workers == 4
+
+
+class TestPEParser:
+    """Tests for PEParser caching, on-demand section_data, and entry_point_data."""
+
+    def test_sections_cached_and_section_data_on_demand(self, tmp_path: Path):
+        """M7: PEParser.sections is cached, SectionData.data is empty, section_data(0) returns bytes."""
+        pe_bytes = build_minimal_pe()
+        sample = tmp_path / "sample.exe"
+        sample.write_bytes(pe_bytes)
+
+        with PEParser(sample, raw_data=pe_bytes) as parser:
+            parser.load()
+            assert parser.is_valid
+            assert parser.sections is parser.sections
+            assert len(parser.sections) >= 1
+            for sec in parser.sections:
+                assert sec.data == b""
+            raw_sec0 = parser.section_data(0)
+            assert isinstance(raw_sec0, bytes)
+            assert len(raw_sec0) > 0
+
+    def test_entry_point_data_at_offset_zero(self, tmp_path: Path):
+        """L2: When entry_point_offset == 0, entry_point_data returns bytes starting with MZ."""
+        pe_bytes = build_minimal_pe()
+        sample = tmp_path / "sample.exe"
+        sample.write_bytes(pe_bytes)
+
+        with PEParser(sample, raw_data=pe_bytes) as parser:
+            parser.load()
+            with patch.object(
+                PEParser, "entry_point_offset", new_callable=PropertyMock
+            ) as mock_off:
+                mock_off.return_value = 0
+                ep = parser.entry_point_data(64)
+                assert ep.startswith(b"MZ")
+                assert len(ep) == 64

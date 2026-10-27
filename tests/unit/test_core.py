@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from packerscope import __version__
+from packerscope.config import EntropyThresholds
 from packerscope.core.enums import (
     ConfidenceLevel,
     DetectionMethod,
@@ -49,6 +50,10 @@ class TestPackerType:
         # StrEnum auto() generates lowercase member names
         assert PackerType.UPX.value == PackerType.UPX
 
+    def test_invalid_variant_exists(self):
+        assert PackerType.INVALID.value == "invalid"
+        assert PackerType.INVALID == "invalid"
+
 
 class TestConfidenceLevel:
     """Tests for ConfidenceLevel enum and from_score classmethod."""
@@ -84,6 +89,23 @@ class TestEntropyClass:
 
     def test_from_value_very_high(self):
         assert EntropyClass.from_value(7.5) is EntropyClass.VERY_HIGH
+
+    def test_from_value_canonical_boundaries(self):
+        assert EntropyClass.from_value(3.9) is EntropyClass.LOW
+        assert EntropyClass.from_value(4.0) is EntropyClass.MEDIUM
+        assert EntropyClass.from_value(6.2) is EntropyClass.MEDIUM
+        assert EntropyClass.from_value(6.49) is EntropyClass.MEDIUM
+        assert EntropyClass.from_value(6.5) is EntropyClass.HIGH
+        assert EntropyClass.from_value(7.19) is EntropyClass.HIGH
+        assert EntropyClass.from_value(7.2) is EntropyClass.VERY_HIGH
+        assert EntropyClass.from_value(7.3) is EntropyClass.VERY_HIGH
+
+    def test_from_value_custom_thresholds(self):
+        thresholds = EntropyThresholds(low_max=2.0, medium_max=5.0, high_max=6.0)
+        assert EntropyClass.from_value(1.5, thresholds=thresholds) is EntropyClass.LOW
+        assert EntropyClass.from_value(3.5, thresholds=thresholds) is EntropyClass.MEDIUM
+        assert EntropyClass.from_value(5.5, thresholds=thresholds) is EntropyClass.HIGH
+        assert EntropyClass.from_value(6.5, thresholds=thresholds) is EntropyClass.VERY_HIGH
 
 
 # ── Model Tests ────────────────────────────────────────────────────────────

@@ -38,6 +38,9 @@ class UnpackVerifier(BaseVerifier):
 
     name: str = "default"
 
+    def __init__(self, entry_point_bytes: int = 256) -> None:
+        self._entry_point_bytes = entry_point_bytes
+
     def verify(self, ctx: PEContext, unpacked_path: Path) -> VerificationResult:
         """Run all verification checks on the unpacked file.
 
@@ -51,6 +54,13 @@ class UnpackVerifier(BaseVerifier):
         checks_passed = 0
         total_checks = 5
         comparison: dict[str, Any] = {}
+
+        ep_bytes_len = (
+            getattr(ctx.config, "entry_point_bytes", self._entry_point_bytes)
+            if getattr(ctx, "config", None) is not None
+            else self._entry_point_bytes
+        )
+        comparison["ep_bytes_checked"] = ep_bytes_len
 
         # Original metrics
         orig_entropy = ctx.entropy.whole_file_entropy if ctx.entropy else 0.0
@@ -132,6 +142,12 @@ class UnpackVerifier(BaseVerifier):
         comparison["size_original"] = orig_size
         comparison["size_unpacked"] = unpacked_size
         comparison["size_ratio"] = round(unpacked_size / max(orig_size, 1), 2)
+
+        with contextlib.suppress(Exception):
+            ep_rva = unpacked_pe.OPTIONAL_HEADER.AddressOfEntryPoint
+            ep_offset = unpacked_pe.get_offset_from_rva(ep_rva)
+            ep_data = unpacked_data[ep_offset : ep_offset + ep_bytes_len]
+            comparison["ep_bytes_available"] = len(ep_data)
 
         with contextlib.suppress(Exception):
             unpacked_pe.close()

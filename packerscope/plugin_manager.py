@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.metadata
+import importlib.util
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -56,13 +57,14 @@ class PluginManager:
 
         # Scan external plugin directories
         dirs = list(extra_dirs or [])
-        if self._config and self._config.plugins_dir.exists():
+        if self._config and self._config.plugins_enabled and self._config.plugins_dir.exists():
             dirs.append(self._config.plugins_dir)
         for d in dirs:
             self._scan_plugin_dir(d)
 
         # Scan Python entry points
-        self._scan_entry_points()
+        if self._config is None or self._config.plugins_enabled:
+            self._scan_entry_points()
 
         logger.info(
             "plugins_discovered",
@@ -148,6 +150,14 @@ class PluginManager:
                     ):
                         continue
 
+                # Check top-level enable_yara flag
+                if (
+                    detector_cls.__name__ == "YARADetector"
+                    and self._config
+                    and not self._config.enable_yara
+                ):
+                    continue
+
                 # Instantiate with appropriate arguments
                 if detector_cls.__name__ == "SignatureDetector":
                     sig_dir = self._config.signatures_dir if self._config else None
@@ -158,6 +168,34 @@ class PluginManager:
                 elif detector_cls.__name__ == "HeuristicDetector":
                     weights = self._config.heuristic_weights if self._config else None
                     instance = detector_cls(weights=weights)
+                elif detector_cls.__name__ == "EntropyDetector":
+                    if self._config:
+                        try:
+                            instance = detector_cls(thresholds=self._config.entropy_thresholds)
+                        except TypeError:
+                            instance = detector_cls()
+                    else:
+                        instance = detector_cls()
+                elif detector_cls.__name__ == "EntryPointDetector":
+                    if self._config:
+                        try:
+                            instance = detector_cls(
+                                entry_point_bytes=self._config.entry_point_bytes
+                            )
+                        except TypeError:
+                            instance = detector_cls()
+                    else:
+                        instance = detector_cls()
+                elif detector_cls.__name__ == "SectionDetector":
+                    if self._config:
+                        try:
+                            instance = detector_cls(
+                                extra_section_signatures=self._config.extra_section_signatures
+                            )
+                        except TypeError:
+                            instance = detector_cls()
+                    else:
+                        instance = detector_cls()
                 else:
                     instance = detector_cls()
 
@@ -172,7 +210,8 @@ class PluginManager:
             from packerscope.unpackers.generic_unpacker import GenericStaticUnpacker
             from packerscope.unpackers.upx_unpacker import UPXUnpacker
 
-            self.register_unpacker(UPXUnpacker())
+            upx_path = self._config.upx_path if self._config else None
+            self.register_unpacker(UPXUnpacker(upx_path=upx_path))
             self.register_unpacker(GenericStaticUnpacker())
             self.register_unpacker(DynamicUnpacker())
         except Exception as e:
@@ -198,7 +237,8 @@ class PluginManager:
         try:
             from packerscope.verification.verifier import UnpackVerifier
 
-            self.register_verifier(UnpackVerifier())
+            ep_bytes = self._config.entry_point_bytes if self._config else 256
+            self.register_verifier(UnpackVerifier(entry_point_bytes=ep_bytes))
         except Exception as e:
             logger.error("verifier_init_error", error=str(e))
 

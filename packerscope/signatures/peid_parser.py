@@ -97,7 +97,14 @@ class PEiDParser:
                         value = value.strip()
 
                         if key == "signature":
-                            current_sig = value
+                            if current_sig is not None:
+                                logger.warning(
+                                    "peid_duplicate_signature",
+                                    name=current_name,
+                                    line=line_num,
+                                )
+                            else:
+                                current_sig = value
                         elif key == "ep_only":
                             current_ep = value.lower() in ("true", "1", "yes")
 

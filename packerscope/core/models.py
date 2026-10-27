@@ -992,9 +992,14 @@ class VerificationResult(BaseModel):
 
 def _get_framework_version() -> str:
     try:
-        return version("packerscope")
-    except PackageNotFoundError:
-        return "0.3.0"
+        from packerscope import __version__
+
+        return __version__
+    except ImportError:
+        try:
+            return version("packerscope")
+        except PackageNotFoundError:
+            return "0.4.0"
 
 
 class AnalysisReport(BaseModel):

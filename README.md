@@ -1,5 +1,10 @@
 # PackerScope
 
+[![PyPI version](https://img.shields.io/pypi/v/packerscope.svg)](https://pypi.org/project/packerscope/)
+[![CI Status](https://github.com/salmanmallah/packerscope/actions/workflows/ci.yml/badge.svg)](https://github.com/salmanmallah/packerscope/actions/workflows/ci.yml)
+[![Python 3.10–3.13](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 **PackerScope** is a production-grade Python framework for automated Windows PE packer detection, classification, and unpacking. Designed for defensive security analysts, reverse engineers, and malware analysis laboratories.
 
 ---
@@ -15,20 +20,20 @@
   - **IAT Analysis:** Analyzes Import Address Table sparseness and suspicious loader API usage with clean-binary whitelist protections.
   - **Entry Point Analysis:** Disassembles entry point instructions using Capstone to detect stubs, jump chains, NOP sleds, and trampolines.
   - **Structure Analysis:** Identifies structural PE header anomalies, misaligned headers, and invalid metadata with fast-path checksum bypass for large binaries.
-  - **Signature Matching:** Built-in byte-pattern scanning using PEiD database signatures.
-  - **YARA Scanning:** Deep static analysis utilizing community or custom YARA rules.
-  - **Heuristic Aggregator:** Combines weighted multi-module signals with contextual correlation into an ensemble packing verdict (low false-positive rate on clean binaries).
+  - **Signature Matching:** Built-in byte-pattern scanning using curated, deduplicated PEiD database signatures.
+  - **YARA Scanning:** Deep static analysis utilizing community or custom YARA rules with PE section-name verification.
+  - **Heuristic Aggregator:** Combines weighted multi-module signals with contextual correlation into an ensemble packing verdict (low false-positive rate on clean binaries, explicit `PackerType.INVALID` verdict for corrupted/non-PE inputs).
 
 - **Automated Unpacking & Memory Safety:**
-  - **UPXUnpacker:** Native decompression using the UPX binary.
-  - **GenericStaticUnpacker:** Safe streaming static decompression (bounded to 32 MB) to prevent memory exhaustion on large installers.
+  - **UPXUnpacker:** Native decompression using a verified absolute `upx` binary path (protected against CWD binary hijacking).
+  - **GenericStaticUnpacker:** Safe streaming static decompression (bounded to 32 MB) with strict PE header and structure validation before saving unpacked payloads.
   - **DynamicUnpacker:** Dynamic emulation and instrumentation unpacker integration.
 
 - **Verification Subsystem:** Automatically verifies unpacked binaries by validating PE integrity, entropy reduction, and IAT restoration.
 
-- **Multi-Format Reporting:** Generates structured reports in JSON, CSV, Markdown, and HTML formats.
+- **Multi-Format Reporting:** Generates escaped, injection-safe structured reports in JSON, CSV, Markdown, and HTML formats.
 
-- **High Performance & Concurrency:** Multi-threaded batch processing with worker thread safety clamping and in-memory buffer deduplication.
+- **High Performance & Concurrency:** Multi-threaded batch processing with worker thread safety clamping, thread-safe CSV output, and collision-free `<sha256[:12]>` unpacked filenames.
 
 ---
 
@@ -50,7 +55,7 @@ pip install .
 
 ### Optional Dependencies
 
-For additional disassembly, YARA, or dynamic analysis capabilities:
+For disassembly (`capstone`), YARA scanning (`yara-python`), and fuzzy hashing (`ppdeep`):
 
 ```bash
 pip install "packerscope[all]"
@@ -77,7 +82,7 @@ if result.is_packed:
     for reason in result.reasons:
         print(f"  - {reason}")
 else:
-    print("File is not packed.")
+    print(f"File is not packed (verdict: {result.packer}).")
 ```
 
 ### Dictionary Summary
@@ -143,14 +148,27 @@ packerscope
 ### Analyze a Single File
 
 ```bash
+# Standard scan with JSON and HTML reports
 packerscope scan samples/sample.exe --format json,html --output results/
+
+# Enable automatic unpacking and pass a custom YAML/JSON configuration file
+packerscope scan samples/sample.exe --unpack --config config.yaml --output results/
+
+# Explicitly disable unpacking even if enabled in config.yaml
+packerscope scan samples/sample.exe --no-unpack --config config.yaml
 ```
 
 ### Batch Analyze a Directory
 
 ```bash
-packerscope batch samples/ --workers 8 --format csv
+# Batch scan with 8 workers, CSV output, and automatic unpacking
+packerscope batch samples/ --workers 8 --unpack --format csv --output results/
+
+# Batch scan with custom configuration file and unpacking disabled
+packerscope batch samples/ --workers 4 --no-unpack --config config.yaml --format json,csv
 ```
+
+> **Batch Scanning Memory Budget & Worker Guidance:** Each concurrent worker holds at most one PE file buffer in memory (bounded by `max_file_size_mb`, default `100 MB`, plus up to `32 MB` during static stream decompression). Peak memory usage scales roughly as `workers * max_file_size_mb`. For large malware corpora on machines with 8–16 GB RAM, we recommend `--workers 4` to `--workers 8` (PackerScope automatically clamps `--workers` to a safe ceiling of `32`).
 
 ### Quick PE Information
 
@@ -160,14 +178,31 @@ packerscope info samples/sample.exe
 
 ---
 
-## Architecture
+## Plugins & Extensibility
+
+PackerScope dynamically loads custom detectors, unpackers, and reporters from:
+1. **User Plugin Directory:** `~/.packerscope/plugins` (or override via `PACKERSCOPE_PLUGINS_DIR` / `plugins_dir` in config).
+2. **Python Entry Points:** `packerscope.detectors`, `packerscope.unpackers`, and `packerscope.reporters`.
+
+> **Security Note:** Loading plugins executes Python code via `exec_module`. Only install trusted plugins in `~/.packerscope/plugins`, or disable external plugin discovery entirely with `PACKERSCOPE_PLUGINS_ENABLED=false` (`plugins_enabled: false`). See [`SECURITY.md`](SECURITY.md) and the [Custom Unpacker Development Guide](docs/adding_unpackers.md) for details.
+
+---
+
+## Architecture & Documentation
 
 1. **Interactive Shell:** Rich-based terminal UI providing menu navigation, wizards, live status, and settings.
 2. **Orchestrator:** Coordinates pipeline lifecycle: Initialization -> Detection -> Verdict -> Unpack -> Verify -> Report.
-3. **PEContext:** Central blackboard state object. Parsed PE artifacts and detector results are shared here.
+3. **PEContext:** Central blackboard state object. Parsed PE artifacts, `ctx.sections`, and detector results are shared here.
 4. **Plugin Manager:** Dynamically discovers and loads detectors, unpackers, reporters, and verifiers.
 5. **Detectors:** Independent modules implementing `BaseDetector`, executed in priority order.
 6. **Unpackers:** Modules implementing `BaseUnpacker`, invoked based on verdict classification.
+
+### Documentation Links
+- [Architecture & Design Document](docs/architecture.md)
+- [Adding Custom Unpackers Guide](docs/adding_unpackers.md)
+- [Security Policy & Safe Usage](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+- *Provenance Note:* The original initial design prompt for this project is archived in [`docs/history/prompt.txt`](docs/history/prompt.txt).
 
 ---
 
@@ -192,9 +227,12 @@ packer_identifier_framework/
 │   ├── unpackers/             # Unpacker implementations
 │   ├── utils/                 # Binary analysis helpers, concurrency & structured logging
 │   └── verification/          # Post-unpack verification logic
-├── tests/                     # Unit and Integration tests (116 passing tests)
+├── docs/                      # Architecture, unpacker guide, and project history
+├── tests/                     # Unit, false-positive, and corpus integration tests
+├── CHANGELOG.md               # Release history
+├── SECURITY.md                # Security policy and safe operational guidelines
 ├── pyproject.toml             # Packaging metadata and dependency definitions
-└── requirements.txt           # Flat dependency list
+└── requirements.txt           # Core runtime dependency list
 ```
 
 ---

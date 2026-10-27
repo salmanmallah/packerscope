@@ -6,9 +6,9 @@ This document provides comprehensive documentation of the PackerScope framework 
 
 PackerScope utilizes a **Blackboard architectural pattern** combined with a robust **Strategy/Plugin pattern**. 
 
-* **Blackboard (`PEContext`):** The central state object. Parsed PE data, raw file bytes, and incrementally generated analysis results are posted to this shared context. 
+* **Blackboard (`PEContext`):** The central state object. Parsed PE data, raw file bytes, section metadata (`ctx.sections`), and incrementally generated analysis results are posted to this shared context. During `PEContext.initialize()`, `ctx.sections` is populated upfront from `PEParser.get_sections()` so that every downstream detector (`SectionDetector`, `EntryPointDetector`, `HeuristicDetector`, etc.) can rely on `ctx.sections` independently regardless of detector execution order.
 * **Knowledge Sources (Plugins):** Detectors, Unpackers, and Reporters act as independent knowledge sources. They read from the context and write their findings back to it.
-* **Controller (`Orchestrator`):** Manages the execution pipeline, invoking plugins in priority order.
+* **Controller (`Orchestrator`):** Manages the execution pipeline, invoking plugins in priority order. If `PEContext.initialize()` fails because a target file is not a valid PE, is truncated, or exceeds configured size limits, the `Orchestrator` assigns an explicit `PackerType.INVALID` verdict (`is_packed=False`, `confidence=1.0`, `confidence_level=ConfidenceLevel.DEFINITE`) rather than `PackerType.NONE`, and still emits all requested report files (JSON, CSV, Markdown, HTML) so automated batch pipelines have complete visibility into failed inputs.
 
 ### Plugin Architecture
 All extension points (Detectors, Unpackers, Reporters) inherit from core abstract base classes defined in `packerscope.core.interfaces`.

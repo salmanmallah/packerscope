@@ -26,7 +26,7 @@ from __future__ import annotations
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from packerscope.core.enums import (
     PackerType,
@@ -46,8 +46,12 @@ from packerscope.core.models import (
     VerificationResult,
     YARAMatch,
 )
+from packerscope.utils.entropy import calculate_entropy, classify_entropy
 from packerscope.utils.hasher import FileHasher
 from packerscope.utils.pe_parser import PEParser
+
+if TYPE_CHECKING:
+    from packerscope.config import Config
 
 
 class PEContext:
@@ -87,11 +91,12 @@ class PEContext:
         True
     """
 
-    def __init__(self, file_path: Path) -> None:
+    def __init__(self, file_path: Path, config: Config | None = None) -> None:
         """Initialize context with a file path.
 
         Args:
             file_path: Absolute path to the PE file to analyze.
+            config: Optional Config instance for threshold/parameter access.
 
         Raises:
             FileNotFoundError: If the file does not exist.
@@ -100,6 +105,7 @@ class PEContext:
         if not self.file_path.exists():
             raise FileNotFoundError(f"PE file not found: {self.file_path}")
 
+        self.config: Config | None = config
         self.raw_data: bytes = b""
         self.pe: PEParser | None = None
         self.metadata: FileMetadata | None = None
@@ -185,7 +191,73 @@ class PEContext:
             subsystem=self.pe.subsystem if self.pe.is_valid else "",
         )
 
-        return self.pe.is_valid
+        if not self.pe.is_valid:
+            err_msg = self.pe.last_error or "Invalid PE format"
+            self.errors.append(f"Failed to parse PE: {err_msg}")
+            return False
+
+        # Populate sections at context init so all detectors can rely on ctx.sections
+        # regardless of whether EntropyDetector is enabled.
+        self.sections = self._build_sections()
+        return True
+
+    def _build_sections(self) -> list[SectionInfo]:
+        """Build SectionInfo objects from the loaded PEParser."""
+        if not self.pe or not self.pe.is_valid:
+            return []
+        thresholds = self.config.entropy_thresholds if self.config is not None else None
+        section_infos: list[SectionInfo] = []
+        for idx, sec in enumerate(self.pe.sections):
+            sec_data = b""
+            if hasattr(self.pe, "section_data"):
+                sec_data = self.pe.section_data(idx)
+            if not sec_data and getattr(sec, "data", b""):
+                sec_data = sec.data
+            sec_ent = calculate_entropy(sec_data) if sec_data else 0.0
+            sec_class = classify_entropy(sec_ent, thresholds=thresholds)
+            chars = sec.characteristics
+            is_exec = bool(chars & 0x20000000)
+            is_write = bool(chars & 0x80000000)
+            is_read = bool(chars & 0x40000000)
+            raw = sec.raw_size if sec.raw_size > 0 else 1
+            section_infos.append(
+                SectionInfo(
+                    name=sec.name,
+                    virtual_address=sec.virtual_address,
+                    virtual_size=sec.virtual_size,
+                    raw_size=sec.raw_size,
+                    raw_offset=sec.raw_offset,
+                    entropy=round(sec_ent, 4),
+                    entropy_class=sec_class,
+                    is_executable=is_exec,
+                    is_writable=is_write,
+                    is_readable=is_read,
+                    flags=self._build_section_flags(chars),
+                    size_ratio=round(sec.virtual_size / raw, 2),
+                )
+            )
+        return section_infos
+
+    @staticmethod
+    def _build_section_flags(characteristics: int) -> list[str]:
+        """Convert PE section characteristics bitmask to flag names."""
+        flags = []
+        flag_map = {
+            0x00000020: "CNT_CODE",
+            0x00000040: "CNT_INITIALIZED_DATA",
+            0x00000080: "CNT_UNINITIALIZED_DATA",
+            0x02000000: "MEM_DISCARDABLE",
+            0x04000000: "MEM_NOT_CACHED",
+            0x08000000: "MEM_NOT_PAGED",
+            0x10000000: "MEM_SHARED",
+            0x20000000: "MEM_EXECUTE",
+            0x40000000: "MEM_READ",
+            0x80000000: "MEM_WRITE",
+        }
+        for mask, name in flag_map.items():
+            if characteristics & mask:
+                flags.append(name)
+        return flags
 
     @property
     def is_valid_pe(self) -> bool:

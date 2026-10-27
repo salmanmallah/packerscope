@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+from functools import cached_property
 from pathlib import Path
 from typing import NamedTuple
 
@@ -103,7 +104,7 @@ class SectionData(NamedTuple):
     raw_size: int
     raw_offset: int
     characteristics: int
-    data: bytes
+    data: bytes = b""
 
 
 class ImportData(NamedTuple):
@@ -136,6 +137,7 @@ class PEParser:
         self._pe: pefile.PE | None = None
         self._raw_data: bytes = raw_data if raw_data is not None else b""
         self._valid: bool = False
+        self._last_error: str | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -147,6 +149,7 @@ class PEParser:
         Sets :attr:`is_valid` to ``False`` on any ``pefile`` exception and
         logs a warning rather than propagating the error.
         """
+        self.__dict__.pop("sections", None)
         if data is not None:
             self._raw_data = data
         try:
@@ -154,12 +157,14 @@ class PEParser:
                 self._raw_data = self._file_path.read_bytes()
             self._pe = pefile.PE(data=self._raw_data, fast_load=False)
             self._valid = True
+            self._last_error = None
             logger.debug(
                 "pe_loaded",
                 path=str(self._file_path),
                 size=len(self._raw_data),
             )
         except pefile.PEFormatError as exc:
+            self._last_error = str(exc)
             logger.warning(
                 "pe_format_error",
                 path=str(self._file_path),
@@ -167,6 +172,7 @@ class PEParser:
             )
             self._valid = False
         except OSError as exc:
+            self._last_error = str(exc)
             logger.warning(
                 "pe_io_error",
                 path=str(self._file_path),
@@ -180,6 +186,7 @@ class PEParser:
             with contextlib.suppress(Exception):
                 self._pe.close()
             self._pe = None
+        self.__dict__.pop("sections", None)
         self._raw_data = b""
         self._valid = False
 
@@ -198,6 +205,11 @@ class PEParser:
     def is_valid(self) -> bool:
         """Return ``True`` when the PE was parsed without errors."""
         return self._valid
+
+    @property
+    def last_error(self) -> str | None:
+        """Return the last parse/IO error message, if any."""
+        return self._last_error
 
     # ------------------------------------------------------------------
     # Raw pefile access
@@ -266,8 +278,10 @@ class PEParser:
             A bytes object, possibly shorter than *size* if the file is
             truncated.
         """
+        if size <= 0:
+            return b""
         offset = self.entry_point_offset
-        if offset <= 0 or offset >= len(self._raw_data):
+        if offset < 0 or offset >= len(self._raw_data):
             return b""
         return self._raw_data[offset : offset + size]
 
@@ -275,14 +289,13 @@ class PEParser:
     # Sections
     # ------------------------------------------------------------------
 
-    @property
+    @cached_property
     def sections(self) -> list[SectionData]:
-        """List of parsed section descriptors."""
+        """Cached list of parsed section descriptors (without copying raw payloads)."""
         result: list[SectionData] = []
         try:
             for section in self.pe.sections:
                 name = section.Name.rstrip(b"\x00").decode("utf-8", errors="replace")
-                data = section.get_data() if section.SizeOfRawData > 0 else b""
                 result.append(
                     SectionData(
                         name=name,
@@ -291,12 +304,30 @@ class PEParser:
                         raw_size=section.SizeOfRawData,
                         raw_offset=section.PointerToRawData,
                         characteristics=section.Characteristics,
-                        data=data,
+                        data=b"",
                     )
                 )
         except Exception:
             logger.warning("section_parse_error", exc_info=True)
         return result
+
+    def section_data(self, index: int) -> bytes:
+        """Read raw bytes for the section at *index* on demand."""
+        try:
+            if self._pe is not None and 0 <= index < len(self._pe.sections):
+                sec = self._pe.sections[index]
+                if sec.SizeOfRawData > 0:
+                    return bytes(sec.get_data())
+            secs = self.sections
+            if 0 <= index < len(secs):
+                s = secs[index]
+                if s.data:
+                    return s.data
+                if s.raw_size > 0 and 0 <= s.raw_offset < len(self._raw_data):
+                    return self._raw_data[s.raw_offset : s.raw_offset + s.raw_size]
+        except Exception:
+            logger.debug("section_data_read_error", index=index, exc_info=True)
+        return b""
 
     # ------------------------------------------------------------------
     # Imports
