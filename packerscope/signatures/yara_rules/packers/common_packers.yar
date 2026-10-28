@@ -15,6 +15,8 @@ rule UPX_packed {
         $upx_magic = "UPX!" ascii
         $stub1 = { 60 BE ?? ?? ?? ?? 8D BE ?? ?? ?? ?? 57 83 CD FF }
         $stub2 = { 60 BE ?? ?? ?? ?? 8D BE ?? ?? ?? ?? 57 89 E5 8D 9C 24 }
+        $stub3 = { 60 BE ?? ?? ?? ?? 8D BE ?? ?? ?? ?? 57 }
+        $stub4 = { 53 56 57 55 48 8D 35 ?? ?? ?? ?? 48 8D BE ?? ?? ?? ?? 57 31 DB }
     condition:
         uint16(0) == 0x5A4D and
         filesize < 20MB and
@@ -22,6 +24,8 @@ rule UPX_packed {
             $upx_magic or
             $stub1 or
             $stub2 or
+            $stub3 or
+            $stub4 or
             for any i in (0 .. pe.number_of_sections - 1) : (
                 pe.sections[i].name == "UPX0" or
                 pe.sections[i].name == "UPX1" or

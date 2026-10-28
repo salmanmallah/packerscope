@@ -508,7 +508,18 @@ class TestHeuristicDetector:
         weights = HeuristicWeights()
         detector = HeuristicDetector(weights=weights)
         result = detector.detect(ctx)
-        expected = weights.rwx_sections / weights.max_score
+        # Availability-aware normalization: only the section-derived channels
+        # are available in this minimal context (no entropy/imports/entrypoint/
+        # structure/yara/signature channels), so the denominator excludes
+        # their weights.
+        available_max = (
+            weights.suspicious_section_names
+            + weights.known_packer_sections
+            + weights.rwx_sections
+            + weights.compressed_resources
+        )
+        assert result.details["max_score"] == pytest.approx(available_max)
+        expected = weights.rwx_sections / available_max
         assert abs(result.confidence - expected) < 1e-6
         assert result.confidence < 1.0
         assert not result.is_packed
@@ -536,7 +547,15 @@ class TestHeuristicDetector:
         custom_weights = HeuristicWeights(rwx_sections=120)
         detector = HeuristicDetector(weights=custom_weights)
         result = detector.detect(ctx)
-        assert abs(result.confidence - (120 / custom_weights.max_score)) < 1e-6
+        # Availability-aware denominator for this minimal context (sections only)
+        available_max = (
+            custom_weights.suspicious_section_names
+            + custom_weights.known_packer_sections
+            + custom_weights.rwx_sections
+            + custom_weights.compressed_resources
+        )
+        assert result.details["max_score"] == pytest.approx(available_max)
+        assert abs(result.confidence - (120 / available_max)) < 1e-6
         assert result.confidence > HeuristicWeights().rwx_sections / HeuristicWeights().max_score
 
     def test_compressed_resources_signal_scored(self, tmp_path: Path):

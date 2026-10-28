@@ -5,6 +5,20 @@ All notable changes to **PackerScope** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed (Detection Accuracy)
+- **Availability-aware heuristic normalization:** `HeuristicDetector` no longer divides the raw score by the full static weight sum (which included channels structurally unavailable at scan time — e.g. `yara` without *yara-python*, signature/structure channels not present in the context). The denominator (`max_score`) is now computed per-scan from only the signal channels actually populated in the `PEContext`. This fixes live-confirmed false negatives against genuine UPX 5.2.1 win64/pe output: `packed_x64_default` and `packed_x64_lzma` previously scored `72/196 = 0.367` (`NOT PACKED`) and are now `0.570` / `0.421` (`PACKED`, `packer=upx`) with the default threshold `0.40`. Reports now include `max_score_unavailable` (weight of channels excluded from the denominator) for transparency. Library users constructing `HeuristicDetector()` without config also inherit the safe behavior instead of a broken `max_score=1.0` constants path.
+
+### Added (Signatures)
+- **UPX 5.x–6.x entry-point signatures (PEiD `peid_userdb.txt`):** `[UPX v5.x - 6.x x64]` (`53 56 57 55 48 8D 35 ?? ?? ?? ?? 48 8D BE ?? ?? ?? ?? 57 31 DB 31 C9 48`) and `[UPX v5.x - 6.x x86]` (`60 BE ?? ?? ?? ?? 8D BE ?? ?? ?? ?? 57`), verified byte-for-byte against live UPX 5.2.1 win64 (default NRV) and win32 (default/brute) corpus. The shipped DB previously only carried UPX ≤ 3.x-era stubs and matched 0 patterns on modern UPX.
+- **YARA `UPX_packed` rule (x64 stubs):** added `$stub3` (x86 5.x prefix) and `$stub4` (x64 `push rbx/rsi/rdi/rbp; lea rsi,[rip-…]` prologue) so the YARA channel fires on modern UPX once *yara-python* is installed.
+
+### Tests
+- Updated the two `test_detectors.py` normalization tests to the availability-aware denominator semantics (minimal contexts now normalize against their channel-derived `available_max`).
+- Suite: **178 passed**, `ruff check` clean.
+- Re-validated against the external live-audit corpus (`packerscope_testing/audit/`): 4/4 actual UPX samples detected (all unpacked & verified green samples), clean `packer=none` labels, corrupt file `packer=invalid` with report emitted, no Rich `MarkupError`, HTML section-names escaped, batch same-name unpack collision resolved (sha-prefixed artifacts), CSV formula prefixes guarded, fake-CWD `upx.exe` hijack no longer executed (stays fixed from 0.4.0).
+
 ## [0.4.0] - 2026-10-27
 
 ### Security

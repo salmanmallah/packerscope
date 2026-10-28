@@ -34,6 +34,19 @@ ep_only = true
 signature = E8 00 00 00 00 59 83 C1 07 51 C3 C3 BE ?? ?? ?? ?? 83 EC 04
 ep_only = true
 
+; --- UPX 5.x+ (2024+) modern stubs ---
+; Verified against UPX 5.2.1 win64/pe and win32/pe output (audit corpus 2026-10-28).
+; x64 default NRV2*/LZMA stub begins: push rbx; push rsi; push rdi; push rbp;
+;   lea rsi,[rip-...]; lea rdi,[rip-...]; xor ebx,ebx; xor ecx,ecx; ...
+[UPX v5.x - 6.x x64]
+signature = 53 56 57 55 48 8D 35 ?? ?? ?? ?? 48 8D BE ?? ?? ?? ?? 57 31 DB 31 C9 48
+ep_only = true
+
+; x86 default stub prefix: pushad; mov esi,imm32; lea edi,[esi-...]; push edi
+[UPX v5.x - 6.x x86]
+signature = 60 BE ?? ?? ?? ?? 8D BE ?? ?? ?? ?? 57
+ep_only = true
+
 ; === ASPack Signatures ===
 
 [ASPack v2.12]

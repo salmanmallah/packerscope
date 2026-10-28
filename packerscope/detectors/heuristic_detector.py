@@ -68,6 +68,49 @@ class HeuristicDetector(BaseDetector):
         self._explicit_weights = weights is not None
         self._weights: HeuristicWeights = weights or HeuristicWeights()
         self._max_score = self._weights.max_score
+        self._weight_baseline = self._weights.max_score
+
+    def _available_max_score(self, ctx: PEContext) -> float:
+        """Normalization denominator restricted to *available* signal channels.
+
+        Static weights include channels that were never able to run for a
+        given scan (e.g. ``yara`` when the optional *yara-python* package is
+        not installed, or structure-derived features when the PE structure
+        detector is disabled).  Dividing by the full static sum dilutes real
+        positives and manufactured misses for genuinely packed files
+        (audited live against UPX 5.2.1 x64: 72/196 = 0.367 < 0.40).
+
+        A channel only counts toward the denominator when its input source
+        is actually present in the analysis context for this scan.
+        """
+        w = self._weights
+        total = 0.0
+        if ctx.entropy is not None:
+            total += w.high_entropy
+        if ctx.sections:
+            total += (
+                w.suspicious_section_names
+                + w.known_packer_sections
+                + w.rwx_sections
+                + w.compressed_resources
+            )
+        if ctx.imports is not None:
+            total += w.tiny_iat
+        if "signatures" in ctx.detection_results:
+            total += w.signature_match
+        if "yara" in ctx.detection_results:
+            total += w.yara_match
+        if ctx.entrypoint is not None:
+            total += w.entry_point_stub + w.ep_outside_text
+        if ctx.structure is not None:
+            total += (
+                w.large_overlay
+                + w.no_relocations
+                + w.abnormal_alignment
+                + w.missing_debug_info
+                + w.suspicious_timestamp
+            )
+        return total if total > 0 else w.max_score
 
     def detect(self, ctx: PEContext) -> DetectionResult:
         """Aggregate all prior detection results into a composite score.
@@ -88,7 +131,8 @@ class HeuristicDetector(BaseDetector):
             cfg_weights = getattr(cfg, "heuristic_weights", None) if cfg is not None else None
             if isinstance(cfg_weights, HeuristicWeights) and self._weights == HeuristicWeights():
                 self._weights = cfg_weights
-        self._max_score = self._weights.max_score
+        self._max_score = self._available_max_score(ctx)
+        self._weight_baseline = self._weights.max_score
 
         score = 0.0
         reasons: list[str] = []
@@ -184,6 +228,7 @@ class HeuristicDetector(BaseDetector):
             details={
                 "raw_score": round(score, 2),
                 "max_score": self._max_score,
+                "max_score_unavailable": round(self._weight_baseline - self._max_score, 2),
                 "normalized_score": round(normalized_score, 4),
                 "confidence_level": confidence_level.value,
                 "packer_votes": {k.value: round(v, 3) for k, v in packer_votes.items()},
