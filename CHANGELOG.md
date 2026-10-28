@@ -5,14 +5,21 @@ All notable changes to **PackerScope** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.1] - 2026-10-28
 
-### Fixed (Detection Accuracy)
-- **Availability-aware heuristic normalization:** `HeuristicDetector` no longer divides the raw score by the full static weight sum (which included channels structurally unavailable at scan time — e.g. `yara` without *yara-python*, signature/structure channels not present in the context). The denominator (`max_score`) is now computed per-scan from only the signal channels actually populated in the `PEContext`. This fixes live-confirmed false negatives against genuine UPX 5.2.1 win64/pe output: `packed_x64_default` and `packed_x64_lzma` previously scored `72/196 = 0.367` (`NOT PACKED`) and are now `0.570` / `0.421` (`PACKED`, `packer=upx`) with the default threshold `0.40`. Reports now include `max_score_unavailable` (weight of channels excluded from the denominator) for transparency. Library users constructing `HeuristicDetector()` without config also inherit the safe behavior instead of a broken `max_score=1.0` constants path.
+### Fixed (Detection Accuracy & Heuristics)
+- **Non-resource section entropy detection for packed GUI apps:** `HeuristicDetector` now inspects non-resource (`.rsrc`) sections when whole-file entropy is diluted by uncompressed resources/icons/manifests. Files with heavily compressed code/payload sections (e.g. `UPX1` entropy > 7.2) receive full high-entropy scoring even if whole-file entropy is medium (< 6.5), eliminating false negatives on UPX-packed GUI binaries.
+- **Removed false MEW stub pattern:** Deleted `("mew", ("push", "push", "push"))` from `disasm.py` which was falsely matching x64 UPX and standard 3-push function prologues. Added x64 UPX multi-push prologue pattern and byte stubs to `entrypoint_detector.py`.
+- **Correlated packer threshold:** Lowered packed confidence threshold to 0.35 when strong verified packer signals (known packer section names, signatures, YARA rules, or packer stubs) are present.
+- **Availability-aware heuristic normalization:** `max_score` denominator computed per-scan from signal channels actively present in `PEContext`.
 
-### Added (Signatures)
-- **UPX 5.x–6.x entry-point signatures (PEiD `peid_userdb.txt`):** `[UPX v5.x - 6.x x64]` (`53 56 57 55 48 8D 35 ?? ?? ?? ?? 48 8D BE ?? ?? ?? ?? 57 31 DB 31 C9 48`) and `[UPX v5.x - 6.x x86]` (`60 BE ?? ?? ?? ?? 8D BE ?? ?? ?? ?? 57`), verified byte-for-byte against live UPX 5.2.1 win64 (default NRV) and win32 (default/brute) corpus. The shipped DB previously only carried UPX ≤ 3.x-era stubs and matched 0 patterns on modern UPX.
-- **YARA `UPX_packed` rule (x64 stubs):** added `$stub3` (x86 5.x prefix) and `$stub4` (x64 `push rbx/rsi/rdi/rbp; lea rsi,[rip-…]` prologue) so the YARA channel fires on modern UPX once *yara-python* is installed.
+### Added & Enhanced (CLI & UX)
+- **Dedicated `packerscope unpack <target>` command:** Added top-level CLI command to unpack binaries directly without requiring environment variables.
+- **UPX missing binary diagnostic:** When a UPX-packed file is targeted for unpacking but UPX is not found on `PATH`, `Orchestrator` now issues an explicit actionable warning (`UPX binary was not found on PATH. Install UPX or configure 'upx_path' in config`) rather than failing silently with misleading generic messages.
+
+### Signatures
+- **UPX 5.x–6.x entry-point signatures (PEiD `peid_userdb.txt`):** Added `[UPX v5.x - 6.x x64]` and `[UPX v5.x - 6.x x86]`, verified against UPX 5.2.1 win64 and win32 corpus.
+- **YARA `UPX_packed` rule:** Added x64/x86 modern stubs (`$stub3`, `$stub4`).
 
 ### Tests
 - Updated the two `test_detectors.py` normalization tests to the availability-aware denominator semantics (minimal contexts now normalize against their channel-derived `available_max`).

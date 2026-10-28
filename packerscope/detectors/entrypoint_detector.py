@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from packerscope.core.enums import DetectionMethod
+from packerscope.core.enums import DetectionMethod, PackerType
 from packerscope.core.interfaces import BaseDetector
 from packerscope.core.models import DetectionResult, EntryPointAnalysis
 from packerscope.utils.disasm import Disassembler
@@ -30,6 +30,8 @@ _PACKER_STUBS = {
     b"\x9c\x60": "PUSHFD + PUSHAD (packer prologue)",
     b"\xeb\x02": "Short JMP (Obsidium-style)",
     b"\xe8\x00\x00\x00\x00": "CALL $+5 (position-independent stub)",
+    b"\x55\x41\x57\x41\x56\x41\x55\x41\x54": "UPX x64 entry stub (push rbp/r15/r14/r13/r12)",
+    b"\x53\x55\x56\x57\x41\x54\x41\x55\x41\x56": "UPX x64 entry stub (push rbx/rbp/rsi/rdi/r12..)",
 }
 
 
@@ -165,6 +167,24 @@ class EntryPointDetector(BaseDetector):
             disassembly=disasm_lines[:20],
         )
 
+        packer_hint = PackerType.NONE
+        if stub_type:
+            lower_stub = stub_type.lower()
+            if "upx" in lower_stub:
+                packer_hint = PackerType.UPX
+            elif "aspack" in lower_stub:
+                packer_hint = PackerType.ASPACK
+            elif "obsidium" in lower_stub:
+                packer_hint = PackerType.OBSIDIUM
+            elif "fsg" in lower_stub:
+                packer_hint = PackerType.FSG
+            elif "petite" in lower_stub:
+                packer_hint = PackerType.PETITE
+            elif "mpress" in lower_stub:
+                packer_hint = PackerType.MPRESS
+            elif "pecompact" in lower_stub:
+                packer_hint = PackerType.PECOMPACT
+
         duration = time.monotonic() - start
         logger.info(
             "entrypoint_analysis_complete",
@@ -177,6 +197,7 @@ class EntryPointDetector(BaseDetector):
             detector_name=self.name,
             method=DetectionMethod.ENTRYPOINT_ANALYSIS,
             is_packed=is_packed,
+            packer_hint=packer_hint,
             confidence=round(confidence, 4),
             reasons=reasons,
             details={

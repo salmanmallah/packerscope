@@ -237,6 +237,17 @@ class Orchestrator:
             return
 
         packer = ctx.verdict.packer
+        registered_for_packer = [u for u in self._plugin_manager._unpackers if u.can_handle(packer)]
+        unavailable_unpacker_note = ""
+        if registered_for_packer and not any(u.is_available() for u in registered_for_packer):
+            names = ", ".join(u.name for u in registered_for_packer)
+            unavailable_unpacker_note = (
+                f"Target packer is '{packer.value}', but matching unpacker ({names}) binary was not found on PATH. "
+                f"Install {packer.value.upper()} or configure '{packer.value.lower()}_path' in config."
+            )
+            ctx.add_warning(unavailable_unpacker_note)
+            logger.warning("unpacker_binary_missing", packer=packer.value, unpackers=names)
+
         unpackers = self._plugin_manager.get_unpackers_for(packer)
 
         if not unpackers:
@@ -244,7 +255,8 @@ class Orchestrator:
             unpackers = self._plugin_manager.get_unpackers_for(PackerType.GENERIC_PACKED)
 
         if not unpackers:
-            ctx.add_warning(f"No unpacker available for {packer.value}")
+            msg = unavailable_unpacker_note or f"No unpacker available for {packer.value}"
+            ctx.add_warning(msg)
             return
 
         output_dir = self._config.output_dir / "unpacked"
@@ -261,6 +273,12 @@ class Orchestrator:
                     result = unpacker.unpack(ctx, output_path, timeout=self._config.unpack_timeout)
                 except TypeError:
                     result = unpacker.unpack(ctx, output_path)
+
+                if not result.success and unavailable_unpacker_note:
+                    result.error_message = (
+                        f"{unavailable_unpacker_note} (Fallback: {result.error_message})"
+                    )
+
                 ctx.unpack_result = result
 
                 if result.success:

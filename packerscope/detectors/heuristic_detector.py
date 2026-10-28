@@ -183,7 +183,21 @@ class HeuristicDetector(BaseDetector):
         # Normalize score to 0.0–1.0
         normalized_score = min(score / self._max_score, 1.0) if self._max_score > 0 else 0.0
         confidence_level = ConfidenceLevel.from_score(normalized_score)
-        is_packed = normalized_score >= 0.40  # MEDIUM threshold
+
+        # Correlated packed verdict: standard threshold is 0.40, but lower to 0.35 if a verified
+        # specific packer signal (known packer section, signature, YARA match, or entrypoint stub) is present.
+        section_result = ctx.get_detection("sections")
+        has_strong_signal = bool(
+            (
+                section_result
+                and section_result.is_packed
+                and section_result.packer_hint not in (PackerType.NONE, PackerType.UNKNOWN)
+            )
+            or ctx.signature_matches
+            or ctx.yara_matches
+            or (ctx.entrypoint and ctx.entrypoint.stub_detected)
+        )
+        is_packed = normalized_score >= 0.40 or (normalized_score >= 0.35 and has_strong_signal)
 
         # Determine packer from votes
         packer = (
@@ -247,13 +261,38 @@ class HeuristicDetector(BaseDetector):
         if ctx.entropy is None:
             return score, reasons
 
-        if ctx.entropy.whole_file_class in (EntropyClass.HIGH, EntropyClass.VERY_HIGH):
+        high_file = ctx.entropy.whole_file_class in (EntropyClass.HIGH, EntropyClass.VERY_HIGH)
+        if high_file:
             weight = self._weights.high_entropy
             score += weight
             reasons.append(
                 f"High whole-file entropy: {ctx.entropy.whole_file_entropy:.2f} "
                 f"({ctx.entropy.whole_file_class.value})"
             )
+
+        # Check for non-resource sections with high or very high entropy
+        # Packed GUI applications often have medium whole-file entropy (< 6.5) due to large
+        # uncompressed resource directories (.rsrc icons/manifests), while their code sections
+        # (UPX1, .text, etc.) are heavily compressed (> 7.2).
+        non_rsrc_high = [
+            se
+            for se in ctx.entropy.section_entropies
+            if se.entropy_class in (EntropyClass.HIGH, EntropyClass.VERY_HIGH)
+            and ".rsrc" not in se.name.lower()
+        ]
+        non_rsrc_very_high = [
+            se
+            for se in non_rsrc_high
+            if se.entropy_class == EntropyClass.VERY_HIGH or se.entropy >= 7.2
+        ]
+
+        if not high_file and non_rsrc_high:
+            weight = self._weights.high_entropy
+            factor = 1.0 if non_rsrc_very_high else 0.8
+            score += weight * factor
+            target_secs = non_rsrc_very_high or non_rsrc_high
+            names = ", ".join(f"{s.name} ({s.entropy:.2f})" for s in target_secs)
+            reasons.append(f"High section entropy in non-resource section(s): {names}")
 
         # Check for multiple high-entropy sections
         high_sections = [
@@ -285,6 +324,13 @@ class HeuristicDetector(BaseDetector):
             packer = section_result.packer_hint
             votes[packer] = votes.get(packer, 0) + weight
             reasons.append(f"Known packer section names detected: {packer.value}")
+
+            # Check if multiple known packer sections were matched (e.g. UPX0 and UPX1)
+            details = getattr(section_result, "details", {}) or {}
+            scores_map = details.get("packer_scores", {})
+            if scores_map.get(packer.value, 0) >= 20:
+                score += 5  # Bonus for multiple packer section names
+                votes[packer] = votes.get(packer, 0) + 5
         elif section_result.is_packed:
             weight = self._weights.suspicious_section_names
             score += weight

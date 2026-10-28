@@ -999,7 +999,7 @@ def _get_framework_version() -> str:
         try:
             return version("packerscope")
         except PackageNotFoundError:
-            return "0.4.0"
+            return "0.4.1"
 
 
 class AnalysisReport(BaseModel):

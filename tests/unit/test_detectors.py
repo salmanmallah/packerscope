@@ -785,3 +785,145 @@ class TestHeuristicGuards:
         result = detector.detect(ctx)
         assert not result.is_packed
         assert all("timestamp" not in r.lower() for r in result.reasons)
+
+    def test_gui_app_diluted_whole_file_entropy_detected_as_packed(self):
+        """Packed GUI app with uncompressed .rsrc (whole-file entropy ~5.8) must still be detected as packed."""
+        ctx = make_ctx()
+        ctx.entropy = EntropyResult(
+            whole_file_entropy=5.80,
+            whole_file_class=EntropyClass.MEDIUM,
+            section_entropies=[
+                SectionEntropy(
+                    name="UPX0",
+                    entropy=0.0,
+                    entropy_class=EntropyClass.LOW,
+                    offset=0x400,
+                    size=0,
+                ),
+                SectionEntropy(
+                    name="UPX1",
+                    entropy=7.46,
+                    entropy_class=EntropyClass.VERY_HIGH,
+                    offset=0x400,
+                    size=40960,
+                ),
+                SectionEntropy(
+                    name=".rsrc",
+                    entropy=3.50,
+                    entropy_class=EntropyClass.LOW,
+                    offset=0xA400,
+                    size=20480,
+                ),
+            ],
+            max_section_entropy=7.46,
+            min_section_entropy=0.0,
+            mean_section_entropy=3.65,
+        )
+        ctx.sections = [
+            SectionInfo(
+                name="UPX0",
+                virtual_address=0x1000,
+                virtual_size=0x10000,
+                raw_size=0,
+                raw_offset=0x400,
+                entropy=0.0,
+                entropy_class=EntropyClass.LOW,
+                is_executable=True,
+                is_writable=True,
+                is_readable=True,
+                is_rwx=True,
+                flags=[],
+                size_ratio=0.0,
+            ),
+            SectionInfo(
+                name="UPX1",
+                virtual_address=0x11000,
+                virtual_size=0xA000,
+                raw_size=0xA000,
+                raw_offset=0x400,
+                entropy=7.46,
+                entropy_class=EntropyClass.VERY_HIGH,
+                is_executable=True,
+                is_writable=True,
+                is_readable=True,
+                is_rwx=True,
+                flags=[],
+                size_ratio=1.0,
+            ),
+            SectionInfo(
+                name=".rsrc",
+                virtual_address=0x1B000,
+                virtual_size=0x5000,
+                raw_size=0x5000,
+                raw_offset=0xA400,
+                entropy=3.50,
+                entropy_class=EntropyClass.LOW,
+                is_executable=False,
+                is_writable=False,
+                is_readable=True,
+                is_rwx=False,
+                flags=[],
+                size_ratio=1.0,
+            ),
+        ]
+        ctx.detection_results = {
+            "sections": DetectionResult(
+                detector_name="sections",
+                method=DetectionMethod.SECTION_ANALYSIS,
+                is_packed=True,
+                packer_hint=PackerType.UPX,
+                confidence=0.85,
+                reasons=["Packer section name(s) [UPX]: UPX0, UPX1"],
+                details={"packer_scores": {"upx": 20}},
+            ),
+        }
+        from packerscope.core.models import EntryPointAnalysis
+
+        ctx.entrypoint = EntryPointAnalysis(
+            entry_point_rva=0x11100,
+            entry_point_section="UPX1",
+            is_in_code_section=False,
+            first_bytes_hex="5541574156",
+            stub_detected=True,
+            stub_type="UPX x64 entry stub",
+            jump_chain_detected=False,
+            nop_sled_detected=False,
+            disassembly=[],
+        )
+
+        detector = HeuristicDetector()
+        result = detector.detect(ctx)
+        assert result.is_packed is True
+        assert result.packer_hint == PackerType.UPX
+        assert result.confidence >= 0.40
+
+    def test_disasm_does_not_flag_generic_three_pushes_as_mew(self):
+        """Generic 3-push function prologue must not trigger false MEW stub pattern."""
+        from packerscope.utils.disasm import Disassembler
+
+        disasm = Disassembler(is_64bit=False)
+        if not disasm.is_available():
+            pytest.skip("Capstone not available")
+
+        # Standard function prologue: push ebp; push esi; push edi
+        code = bytes.fromhex("55 56 57 8B EC") + b"\x90" * 20
+        stub = disasm.detect_stub_pattern(code, address=0x1000)
+        assert stub != "mew"
+
+    def test_entrypoint_detector_flags_upx_x64_stub(self, tmp_path):
+        """UPX x64 entry point prologue should be flagged and hint PackerType.UPX."""
+        from packerscope.detectors.entrypoint_detector import EntryPointDetector
+        from tests.helpers.pe_builder import build_minimal_pe
+
+        upx_x64_ep = bytes.fromhex("55 41 57 41 56 41 55 41 54") + b"\x90" * 200
+        pe_bytes = build_minimal_pe(ep_bytes=upx_x64_ep, is_64bit=True)
+        pe_file = tmp_path / "upx_x64_ep.exe"
+        pe_file.write_bytes(pe_bytes)
+
+        with PEContext(pe_file) as ctx:
+            assert ctx.initialize() is True
+            det = EntryPointDetector()
+            res = det.detect(ctx)
+            assert res.is_packed is True
+            assert res.packer_hint == PackerType.UPX
+            assert "UPX x64" in res.details["stub_type"]

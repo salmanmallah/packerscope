@@ -6,7 +6,6 @@ access to internal pipeline components.
 
 from __future__ import annotations
 
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from packerscope.config import Config
@@ -14,10 +13,7 @@ from packerscope.core.enums import ConfidenceLevel, DetectionMethod, PackerType,
 from packerscope.core.models import AnalysisReport, PackerVerdict
 from packerscope.orchestrator import Orchestrator
 
-try:
-    __version__ = version("packerscope")
-except PackageNotFoundError:
-    __version__ = "0.4.0"
+__version__ = "0.4.1"
 __author__ = "Salman Mallah"
 __maintainer__ = "Salman Mallah"
 __email__ = "mallahsalman06@gmail.com"

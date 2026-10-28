@@ -260,6 +260,52 @@ def info(ctx: click.Context, file: str, config_path: str | None) -> None:
         sys.exit(1)
 
 
+@main.command()
+@click.argument("target", type=click.Path(exists=True))
+@click.option(
+    "--config",
+    "-c",
+    "config_path",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Path to YAML configuration file",
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(),
+    default=None,
+    help="Output directory for unpacked binary and reports",
+)
+@click.option("--no-verify", is_flag=True, help="Skip unpacking verification")
+@click.pass_context
+def unpack(
+    ctx: click.Context,
+    target: str,
+    config_path: str | None,
+    output: str | None,
+    no_verify: bool,
+) -> None:
+    """Unpack a packed PE file (forces unpacking pipeline)."""
+    config = _resolve_config(ctx, config_path)
+    config.enable_unpack = True
+    if output:
+        config.output_dir = Path(output)
+    if no_verify:
+        config.enable_verification = False
+
+    target_path = Path(target)
+    orch = Orchestrator(config)
+    try:
+        report = orch.analyze(target_path)
+        _print_report(report)
+        if not report.unpack_result or not report.unpack_result.success:
+            sys.exit(1)
+    except Exception as e:
+        console.print(Text(f"Unpacking failed: {e}", style="red"))
+        sys.exit(1)
+
+
 def _analyze_single(orch: Orchestrator, file_path: Path) -> None:
     """Analyze a single file and print results."""
     try:
