@@ -37,6 +37,13 @@
 
 ---
 
+## Known Limitations
+
+- **Single-Byte XOR & Entropy Invariance:** Shannon entropy is mathematically invariant under any bijective byte transformation, including single-byte XOR (`H(XOR(data, k)) == H(data)`). A clean entropy score (`is_packed=False`) therefore does **not** guarantee that the underlying machine code in an executable section (e.g., `.text`) is decodable or un-obfuscated.
+- **Entry-Point vs. Full-Section Disassembly:** While Capstone is used by the entry-point detector to identify packer stubs and jump chains, the current pipeline does not measure full-section instruction decodability coverage. If you suspect single-byte XOR obfuscation or section corruption on a PE with untouched headers/imports, pair PackerScope with a disassembly coverage check (see [Issue #1](https://github.com/salmanmallah/packerscope/issues/1); an optional Capstone decodability detector is under evaluation for a future release).
+
+---
+
 ## Installation
 
 ### From PyPI
